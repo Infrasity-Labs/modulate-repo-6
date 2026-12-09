@@ -17,7 +17,7 @@ from .velma import StreamPool
 
 log = logging.getLogger("gateway.app")
 
-_AUDIO_PARAMS = ("audio_format", "sample_rate", "num_channels", "language")
+_CALLER_PARAMS = ("audio_format", "sample_rate", "num_channels", "language", "realtime")
 
 
 def _token_ok(expected: str, given: str) -> bool:
@@ -98,6 +98,6 @@ def create_app(settings: Settings) -> FastAPI:
             await ws.close(code=4401)
             return
         await ws.accept()
-        await run_call(ws, deps, {k: ws.query_params.get(k, "") for k in _AUDIO_PARAMS})
+        await run_call(ws, deps, {k: ws.query_params.get(k, "") for k in _CALLER_PARAMS})
 
     return app

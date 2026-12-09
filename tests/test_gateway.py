@@ -168,7 +168,7 @@ async def test_caller_hanging_up_aborts_the_call_and_skips_the_llm(clip):
 
 async def test_audit_api_needs_the_token_and_holds_no_text(clip):
     async with Stack("redact") as stack:
-        result = await play(stack, clip)
+        result = await stream_file(stack.ws_url, stack.token, clip_path(clip), duration_s=0.5, speed=1.0)
         async with httpx.AsyncClient(base_url=stack.http_url) as http:
             assert (await http.get("/api/calls")).status_code == 401
             assert (await http.get("/api/calls", params={"token": "nope"})).status_code == 401
@@ -184,3 +184,13 @@ async def test_audit_api_needs_the_token_and_holds_no_text(clip):
         utterances = [e for e in detail["events"] if e["kind"] == "utterance"]
         assert utterances[1]["tags"] == {"professional_license_number": 1}
         assert all("text" not in e for e in detail["events"])
+
+
+async def test_lag_is_recorded_only_for_real_time_callers(clip):
+    async with Stack("redact") as stack:
+        await play(stack, clip)  # sped up: the client says realtime=false
+        assert stack.store.lag_stats() == {"utterances": 0}
+        await stream_file(stack.ws_url, stack.token, clip_path(clip), speed=1.0)  # no duration: also not real time
+        assert stack.store.lag_stats() == {"utterances": 0}
+        await stream_file(stack.ws_url, stack.token, clip_path(clip), duration_s=0.5, speed=1.0)
+        assert stack.store.lag_stats()["utterances"] == 3

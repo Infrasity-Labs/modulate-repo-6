@@ -151,6 +151,7 @@ Connect to `ws://host:port/ws?token=<GATEWAY_TOKEN>` (or send `Authorization: Be
 | - | - |
 | `audio_format`, `sample_rate`, `num_channels` | Needed for raw audio (`mulaw`, `s16le`...), forbidden for containers (`mp3`, `wav`, `ogg`...). Same rules as [Velma's](https://docs.modulate.ai/api-reference/redaction/streaming) |
 | `language` | Optional ISO 639-1 hint. Omit to detect per utterance |
+| `realtime` | Send `false` when streaming faster than real time, so the audit log skips lag for the call. Default `true` |
 
 Redaction padding and diarization are **server settings**. A caller that sends `start_redaction_padding_ms=0` is ignored.
 
@@ -241,7 +242,7 @@ SQLite (`DB_PATH`). Per call: status, reason, duration, utterance and redaction 
 | `GET /api/calls`, `/api/calls/{id}` | Call list and one call's events. Token required |
 | `GET /api/stats` | p50, p95 and max lag. Token required |
 
-Lag is the time between the end of an utterance's speech and the gateway releasing it, measured from the first byte of caller audio. It is only meaningful when audio arrives in real time, as on a live call or a replay at `--speed 1`.
+Lag is the time between the end of an utterance's speech and the gateway releasing it, measured from the first byte of caller audio. It is only recorded when audio arrives in real time, as on a live call or a replay at `--speed 1`. A caller that streams faster than real time adds `realtime=false` to the URL (the replay tools do this) and its lag is not recorded.
 
 > **Not the same as `redaction_ranges`.** Velma's batch endpoint returns the silenced ranges. The streaming endpoint does not: it returns redacted text with tags and the audio window of each clip. The audit log therefore records tag counts and clip windows, not silenced ranges.
 
@@ -314,7 +315,7 @@ uv run pytest -q
 
 ## Live results
 
-`gateway-leaktest --velma live --speed 1 --check-audio`, 10 clips, 91 s of audio, run in real time on 2026-12-09 from a laptop over a consumer connection. Location: _to be filled in._
+`gateway-leaktest --velma live --speed 1 --check-audio`, 10 clips, 91 s of audio, run in real time on 2026-12-09 from a laptop over a consumer connection. Location: New Delhi, India.
 
 | Result | Value |
 | - | - |

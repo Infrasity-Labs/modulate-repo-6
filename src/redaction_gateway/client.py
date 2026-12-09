@@ -67,7 +67,9 @@ async def stream_file(
     data = path.read_bytes()
     chunks = [data[i : i + chunk_size] for i in range(0, len(data), chunk_size)]
     delay = (duration_s / speed / len(chunks)) if duration_s and chunks else 0.0
-    query = urlencode({"token": token, **(audio_params or {})})
+    # Lag is only meaningful when audio arrives in real time.
+    realtime = bool(duration_s) and speed == 1.0
+    query = urlencode({"token": token, **(audio_params or {}), **({} if realtime else {"realtime": "false"})})
     result = CallResult()
 
     async with connect(f"{ws_url}?{query}", max_size=8 << 20) as ws:

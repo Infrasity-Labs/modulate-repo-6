@@ -62,7 +62,7 @@ async def run_call(ws: WebSocket, deps: Deps, params: Mapping[str, str]) -> None
             )
             async with VelmaStream(url, s.velma_api_key, s.velma_connect_timeout_s) as velma:
                 await client.send_json({"type": "ready", "call_id": call_id})
-                await _pump(ws, velma, guard, s, call_id)
+                await _pump(ws, velma, guard, s, call_id, params)
     except GatewayError as exc:
         guard.trip(exc.kind, scrub(str(exc), s.velma_api_key))
         status = "blocked"
@@ -100,7 +100,9 @@ async def _send_quiet(client: ClientSink, payload: dict) -> None:
         pass
 
 
-async def _pump(ws: WebSocket, velma: VelmaStream, guard: Guard, s: Settings, call_id: str) -> None:
+async def _pump(
+    ws: WebSocket, velma: VelmaStream, guard: Guard, s: Settings, call_id: str, params: Mapping[str, str]
+) -> None:
     queue: asyncio.Queue = asyncio.Queue(maxsize=s.max_buffered_chunks)
     end_sent = asyncio.Event()
     first_audio_at: list[float] = []
@@ -133,6 +135,9 @@ async def _pump(ws: WebSocket, velma: VelmaStream, guard: Guard, s: Settings, ca
                 return
             await velma.send_audio(item)
 
+    # Lag only means something when audio arrives in real time. Callers that replay faster say realtime=false.
+    realtime = params.get("realtime", "true").lower() != "false"
+
     async def read_velma() -> None:
         pairing = Pairing()
         async for frame in velma.frames():
@@ -144,7 +149,7 @@ async def _pump(ws: WebSocket, velma: VelmaStream, guard: Guard, s: Settings, ca
                 if isinstance(event, ErrorOut):
                     raise await velma.closed_error(had_error_message=True)
                 lag_ms = None
-                if first_audio_at and hasattr(event, "end_ms"):
+                if realtime and first_audio_at and hasattr(event, "end_ms"):
                     lag_ms = int((time.monotonic() - first_audio_at[0]) * 1000) - event.end_ms
                 await guard.deliver(event, lag_ms)
                 if isinstance(event, DoneOut):

@@ -82,12 +82,14 @@ async def run(args: argparse.Namespace) -> int:
     tags = tag_counts(result.wire_text)
     print(f"\nResult: {len(result.utterances)} utterances, {sum(tags.values())} redactions {tags or ''}, "
           f"{len(result.audio)} bytes of redacted audio")
+    if result.blocked_reason or not result.done:
+        if result.audio:
+            print(f"Call did not finish: {args.out} not written (the {len(result.audio)} bytes received are partial)")
+        return 1
     if result.audio and args.out:
         Path(args.out).write_bytes(result.audio)
         print(f"Wrote {args.out}")
-    if result.blocked_reason:
-        return 1
-    return 0 if result.done else 1
+    return 0
 
 
 def main() -> None:
