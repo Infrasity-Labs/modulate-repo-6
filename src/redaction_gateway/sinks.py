@@ -122,30 +122,65 @@ class WebhookSink:
 
     name = "webhook"
 
-    def __init__(self, url: str, secret: str, client: httpx.AsyncClient, timeout_s: float):
+    def __init__(
+        self,
+        url: str,
+        secret: str,
+        client: httpx.AsyncClient,
+        timeout_s: float,
+        retries: int = 2,
+        backoff_s: float = 0.5,
+    ):
         self._url = url
         self._secret = secret
         self._client = client
         self._timeout = timeout_s
+        self._retries = retries
+        self._backoff_s = backoff_s
+        self._sent: dict[str, int] = {}  # utterances posted per call, for the sequence numbers
 
     async def _post(self, payload: dict) -> None:
+        """POST with retries on network errors, 5xx and 429. Raises after the last attempt."""
         body = json.dumps(payload).encode()
         headers = {"Content-Type": "application/json"}
         if self._secret:
             digest = hmac.new(self._secret.encode(), body, hashlib.sha256).hexdigest()
             headers["X-Gateway-Signature"] = f"sha256={digest}"
-        response = await self._client.post(self._url, content=body, headers=headers, timeout=self._timeout)
-        response.raise_for_status()
+        for attempt in range(self._retries + 1):
+            try:
+                response = await self._client.post(self._url, content=body, headers=headers, timeout=self._timeout)
+                if response.status_code < 500 and response.status_code != 429:
+                    response.raise_for_status()  # other 4xx: retrying will not help
+                    return
+                error: Exception = httpx.HTTPStatusError(
+                    f"HTTP {response.status_code}", request=response.request, response=response
+                )
+            except httpx.TransportError as exc:
+                error = exc
+            if attempt == self._retries:
+                raise error
+            await asyncio.sleep(self._backoff_s * 2**attempt)
 
     async def handle(self, call_id: str, event: Event) -> None:
         if isinstance(event, UtteranceOut):
+            sequence = self._sent.get(call_id, 0)
             payload = utterance_json(event)
-            payload.update(event="utterance", call_id=call_id)
+            payload.update(event="utterance", call_id=call_id, sequence=sequence)
             payload.pop("type")
+            self._sent[call_id] = sequence + 1  # a failed post still takes its number, so the receiver sees a gap
             await self._post(payload)
 
     async def finish(self, call_id: str, status: str, duration_ms: int | None) -> None:
-        await self._post({"event": "call.completed", "call_id": call_id, "status": status, "duration_ms": duration_ms})
+        # "utterances" is how many were queued for this call. A receiver that got fewer knows some are missing.
+        await self._post(
+            {
+                "event": "call.completed",
+                "call_id": call_id,
+                "status": status,
+                "duration_ms": duration_ms,
+                "utterances": self._sent.pop(call_id, 0),
+            }
+        )
 
 
 _LLM_SYSTEM = (

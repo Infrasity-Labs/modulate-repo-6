@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[1] / "src" / "redaction_gateway" / "fixtures"
 
 
 @pytest.fixture(scope="session")

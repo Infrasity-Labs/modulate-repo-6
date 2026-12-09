@@ -15,6 +15,10 @@ class FailureKind(str, Enum):
     PROTOCOL = "protocol"  # Velma sent something this gateway cannot pair or trust
     STALL = "stall"  # no done message after the audio ended
     BACKLOG = "backlog"  # audio piled up faster than Velma took it
+    IDLE = "idle"  # the caller sent no audio for IDLE_TIMEOUT_SECONDS
+    MAX_DURATION = "max_duration"  # the call ran past MAX_CALL_SECONDS
+    BAD_REQUEST = "bad_request"  # the caller sent something other than audio or the end marker
+    INTERNAL = "internal"  # a bug in the gateway itself
 
 
 class GatewayError(Exception):

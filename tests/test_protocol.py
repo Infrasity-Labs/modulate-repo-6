@@ -115,3 +115,34 @@ def test_tag_counts_by_category():
     text = "I am <pii:name></pii:name>, my SSN is <pii:ssn></pii:ssn>, <pii:name></pii:name> again, <phi></phi>."
     assert tag_counts(text) == {"name": 2, "phi": 1, "ssn": 1}
     assert tag_counts("nothing here") == {}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ssn <pii:ssn>123-45-6789",  # unclosed
+        "ssn <pii:ssn>123-45-6789</pii:name>",  # mismatched close
+        "ssn <PII:ssn>123-45-6789</PII:ssn>",  # upper case
+        "ill <PHI>asthma</PHI>",
+        "ill <phi >asthma</phi >",  # padded
+        "ssn <pii:ssn/>123-45-6789",  # self-closing
+        "ssn <pii:ssn></pii:ssn> and later <pii:dob>1990-01-01",  # one good tag does not excuse a bad one
+        "ssn </pii:ssn> 123-45-6789",  # stray close
+        "x < pii:ssn>123</ pii:ssn>",  # spaces after the bracket
+        "<phi>asthma",
+    ],
+)
+def test_any_malformed_or_loaded_tag_is_a_violation(text):
+    with pytest.raises(ProtocolViolation):
+        Pairing().text(utterance(text))
+
+
+def test_well_formed_empty_markers_pass_untouched():
+    text = "I am <pii:name></pii:name>, SSN <pii:ssn> </pii:ssn>, <pii:id-2></pii:id-2> and <phi></phi>."
+    (event,) = Pairing().text(utterance(text, clip=None))
+    assert event.text == text
+
+
+def test_ordinary_text_with_angle_brackets_is_not_mistaken_for_a_tag():
+    (event,) = Pairing().text(utterance("if x < 5 and y > 3 then say hello", clip=None))
+    assert event.text.startswith("if x < 5")

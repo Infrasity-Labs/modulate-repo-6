@@ -35,7 +35,8 @@ ENDPOINT = "/api/velma-2-pii-phi-redaction-streaming"
 
 
 def fixtures_dir() -> Path:
-    return Path(os.environ.get("FIXTURES_DIR", Path(__file__).resolve().parents[2] / "fixtures"))
+    """The fixtures ship inside the package. FIXTURES_DIR points at another set."""
+    return Path(os.environ.get("FIXTURES_DIR", Path(__file__).resolve().parent / "fixtures"))
 
 
 def load_manifest(directory: Path | None = None) -> list[dict]:

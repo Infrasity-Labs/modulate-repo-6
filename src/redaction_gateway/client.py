@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -12,6 +13,10 @@ from urllib.parse import urlencode
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
+
+
+# The caller's own connection logs here, so a leak scan of the gateway's logs can tell the two sides apart.
+CALLER_LOGGER = logging.getLogger("caller.websocket")
 
 
 @dataclass
@@ -69,10 +74,11 @@ async def stream_file(
     delay = (duration_s / speed / len(chunks)) if duration_s and chunks else 0.0
     # Lag is only meaningful when audio arrives in real time.
     realtime = bool(duration_s) and speed == 1.0
-    query = urlencode({"token": token, **(audio_params or {}), **({} if realtime else {"realtime": "false"})})
+    query = urlencode({**(audio_params or {}), **({} if realtime else {"realtime": "false"})})
+    headers = {"Authorization": f"Bearer {token}"}  # not in the URL, so it stays out of access logs
     result = CallResult()
 
-    async with connect(f"{ws_url}?{query}", max_size=8 << 20) as ws:
+    async with connect(f"{ws_url}?{query}" if query else ws_url, additional_headers=headers, logger=CALLER_LOGGER, max_size=8 << 20) as ws:
 
         async def send() -> None:
             try:

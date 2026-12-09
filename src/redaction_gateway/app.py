@@ -39,7 +39,16 @@ def create_app(settings: Settings) -> FastAPI:
         if settings.out_dir:
             sinks.append(FileSink(settings.out_dir))
         if settings.webhook_url:
-            sinks.append(WebhookSink(settings.webhook_url, settings.webhook_secret, http, settings.sink_timeout_s))
+            sinks.append(
+                WebhookSink(
+                    settings.webhook_url,
+                    settings.webhook_secret,
+                    http,
+                    settings.sink_timeout_s,
+                    settings.webhook_retries,
+                    settings.webhook_backoff_s,
+                )
+            )
         if settings.llm_base_url:
             sinks.append(
                 LLMSink(

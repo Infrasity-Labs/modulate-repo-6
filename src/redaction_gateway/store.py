@@ -41,6 +41,12 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._lock = threading.Lock()
         with self._lock:
+            if path != ":memory:":
+                # WAL with synchronous=NORMAL: a commit no longer waits for an fsync. Events are
+                # written from the event loop, so this keeps a busy gateway from stalling on disk.
+                # A crash can lose the last few events, never corrupt the log.
+                self._db.execute("PRAGMA journal_mode=WAL")
+                self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.executescript(_SCHEMA)
 
     def start_call(self, call_id: str) -> None:
@@ -99,6 +105,11 @@ class Store:
             "p95_ms": _percentile(lags, 95),
             "max_ms": max(lags),
         }
+
+    def dump(self) -> str:
+        """Everything in the database as SQL text, WAL included. For leak scans and tests."""
+        with self._lock:
+            return "\n".join(self._db.iterdump())
 
     def close(self) -> None:
         with self._lock:

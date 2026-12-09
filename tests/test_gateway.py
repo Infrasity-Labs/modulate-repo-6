@@ -4,11 +4,12 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 
 import httpx
 import pytest
 from websockets.asyncio.client import connect
-from websockets.exceptions import InvalidStatus
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from redaction_gateway.client import stream_file
 from redaction_gateway.harness import Stack
@@ -16,6 +17,18 @@ from redaction_gateway.harness import Stack
 from conftest import clip_path
 
 FAST = 40  # playback speed
+
+
+async def messages(ws) -> list[dict]:
+    """Every JSON message until the socket closes, however it closes."""
+    out = []
+    try:
+        async for frame in ws:
+            if isinstance(frame, str):
+                out.append(json.loads(frame))
+    except ConnectionClosed:
+        pass
+    return out
 
 
 async def play(stack, clip, **kw):
@@ -59,8 +72,7 @@ async def test_redacted_output_reaches_every_sink_and_the_value_reaches_none(cli
         assert "<pii:professional_license_number>" in llm["messages"][-1]["content"]
         assert clip["value"] not in everything_written(stack) + result.wire_text
 
-        db = (stack.dir / "gateway.db").read_bytes()
-        assert b"thanks for picking up" not in db  # the audit log holds counts and timings, never text
+        assert "thanks for picking up" not in stack.store.dump()  # the audit log holds counts and timings, never text
         detail = stack.store.call(result.call_id)
         assert detail["status"] == "completed" and detail["utterances"] == 3 and detail["redactions"] == 1
 
@@ -194,3 +206,152 @@ async def test_lag_is_recorded_only_for_real_time_callers(clip):
         assert stack.store.lag_stats() == {"utterances": 0}
         await stream_file(stack.ws_url, stack.token, clip_path(clip), duration_s=0.5, speed=1.0)
         assert stack.store.lag_stats()["utterances"] == 3
+
+
+# ---- idle callers, limits, tokens, concurrency of sinks ---------------------
+
+
+async def test_idle_callers_never_take_a_velma_slot(clip):
+    async with Stack("redact", idle_timeout_s=1.0) as stack:
+        idle = [await connect(f"{stack.ws_url}", additional_headers={"Authorization": f"Bearer {stack.token}"}) for _ in range(3)]
+        try:
+            await asyncio.sleep(0.3)
+            assert stack.pool.in_use == 0 and stack.mock.state.connections == 0  # Velma not contacted, no slot held
+            assert (await play(stack, clip)).done  # a real call is not blocked by three idle sockets
+            for ws in idle:
+                got = await messages(ws)
+                assert got[0]["type"] == "ready" and got[-1] == {"type": "blocked", "reason": "idle"}
+                assert ws.close_code == 4500
+        finally:
+            for ws in idle:
+                await ws.close()
+        assert all(c["reason"] in (None, "idle") for c in stack.store.calls())
+        assert stack.pool.in_use == 0
+
+
+async def test_a_caller_that_goes_quiet_mid_call_is_cut_off_and_frees_its_slot(clip):
+    async with Stack("redact", idle_timeout_s=0.6) as stack:
+        async with connect(stack.ws_url, additional_headers={"Authorization": f"Bearer {stack.token}"}) as ws:
+            await ws.send(clip_path(clip).read_bytes()[:4096])  # some audio, then silence
+            reasons = await messages(ws)
+        assert reasons[-1] == {"type": "blocked", "reason": "idle"}
+        assert stack.pool.in_use == 0
+
+
+async def test_a_call_that_runs_too_long_is_stopped(clip):
+    async with Stack("redact", max_call_s=0.8, idle_timeout_s=30.0) as stack:
+        async with connect(stack.ws_url, additional_headers={"Authorization": f"Bearer {stack.token}"}) as ws:
+            data = clip_path(clip).read_bytes()
+            async def trickle():
+                for i in range(0, len(data), 512):  # keeps the caller "active" so only the duration limit can fire
+                    await ws.send(data[i : i + 512])
+                    await asyncio.sleep(0.1)
+            sender = asyncio.create_task(trickle())
+            try:
+                last = (await messages(ws))[-1]
+            finally:
+                sender.cancel()
+        assert last == {"type": "blocked", "reason": "max_duration"}
+        assert stack.pool.in_use == 0
+
+
+async def test_text_other_than_the_end_marker_is_refused_not_ignored(clip):
+    async with Stack("redact") as stack:
+        async with connect(stack.ws_url, additional_headers={"Authorization": f"Bearer {stack.token}"}) as ws:
+            await ws.send("hello?")
+            last = (await messages(ws))[-1]
+        assert last == {"type": "blocked", "reason": "bad_request"}
+
+
+async def test_audio_beyond_the_byte_budget_is_refused_before_it_piles_up(clip):
+    async with Stack("stall", max_buffered_bytes=64 * 1024, done_timeout_s=30.0) as stack:
+        async with connect(stack.ws_url, additional_headers={"Authorization": f"Bearer {stack.token}"}, max_size=None) as ws:
+            async def flood():
+                try:
+                    for _ in range(200):
+                        await ws.send(b"\x00" * 32 * 1024)
+                except Exception:
+                    pass
+            task = asyncio.create_task(flood())
+            last = (await messages(ws))[-1]
+            task.cancel()
+        # either the byte budget or nothing at all drains the queue; the gateway must not buffer without limit
+        assert last == {"type": "blocked", "reason": "backlog"}
+
+
+async def test_the_token_is_accepted_as_a_bearer_header_and_for_browsers_as_a_query_parameter(clip):
+    async with Stack("redact") as stack:
+        header = await play(stack, clip)
+        assert header.done
+        async with connect(f"{stack.ws_url}?token={stack.token}") as ws:  # a browser cannot set headers
+            await ws.send("")
+            assert json.loads(await ws.recv())["type"] == "ready"
+        with pytest.raises(InvalidStatus):
+            await connect(f"{stack.ws_url}?token=wrong", additional_headers={"Authorization": "Bearer also-wrong"})
+
+
+async def test_a_caller_hanging_up_leaves_no_traceback_in_the_server_log(clip):
+    records = []
+    handler = logging.Handler()
+    handler.emit = lambda record: records.append(record)
+    logger = logging.getLogger("uvicorn.error")
+    logger.addHandler(handler)
+    try:
+        async with Stack("redact") as stack:
+            async with connect(f"{stack.ws_url}", additional_headers={"Authorization": f"Bearer {stack.token}"}) as ws:
+                await ws.recv()
+                await ws.send(clip_path(clip).read_bytes()[:4096])
+            for _ in range(50):
+                calls = stack.store.calls()
+                if calls and calls[0]["status"] != "running":
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.2)
+    finally:
+        logger.removeHandler(handler)
+    assert [r.getMessage() for r in records if r.levelno >= logging.ERROR] == []
+
+
+async def test_a_slow_webhook_does_not_hold_up_the_caller(clip):
+    async with Stack("redact") as stack:
+        stack.capture.state.hook_delay = 0.5  # four posts, one after another, would take 2 s
+        done_seen = []
+
+        def note(message):
+            if message.get("type") == "done":
+                done_seen.append(len(stack.capture.state.webhooks))
+
+        result = await stream_file(
+            stack.ws_url, stack.token, clip_path(clip), duration_s=clip["duration_sec"], speed=FAST, on_message=note
+        )
+        assert result.done and len(result.utterances) == 3
+        assert done_seen == [0]  # the caller had `done` while the webhook had accepted nothing yet
+        assert len(stack.capture.state.webhooks) == 4  # and the queued posts still all went out before the call closed
+
+
+async def test_a_failing_webhook_is_retried_and_the_receiver_sees_sequence_numbers(clip):
+    async with Stack("redact") as stack:
+        stack.capture.state.hook_failures = 2  # the first two posts get HTTP 503
+        result = await play(stack, clip)
+        await asyncio.sleep(0.3)
+        bodies = [json.loads(h["body"]) for h in stack.capture.state.webhooks]
+        assert [b["sequence"] for b in bodies if b["event"] == "utterance"] == [0, 1, 2]
+        completed = [b for b in bodies if b["event"] == "call.completed"][0]
+        assert completed["utterances"] == 3 and result.done
+
+
+async def test_an_unexpected_error_is_labelled_internal_and_logged_without_traceback_or_key(clip, monkeypatch, caplog):
+    from redaction_gateway import session
+
+    async def boom(self):
+        raise RuntimeError(f"cannot reach wss://x/y?api_key={self_key}")
+
+    async with Stack("redact") as stack:
+        self_key = stack.settings.velma_api_key
+        monkeypatch.setattr(session.VelmaStream, "__aenter__", boom)
+        caplog.set_level(logging.DEBUG)
+        result = await play(stack, clip)
+    assert result.blocked_reason == "internal"
+    ours = [r for r in caplog.records if r.name.startswith("gateway.session")]
+    assert ours and all(r.exc_info is None for r in ours)  # no traceback, which could carry the URL
+    assert self_key not in " ".join(r.getMessage() for r in ours)

@@ -1,7 +1,7 @@
 """Stream one audio file through the gateway and show what comes out.
 
-``gateway-replay fixtures/audio/PLN-01.mp3`` runs the real gateway against a mock Velma
-(no key needed). ``--velma live`` uses the real API and spends credits.
+``gateway-replay PLN-01`` (a fixture clip id, or any audio file path) runs the real gateway
+against a mock Velma (no key needed). ``--velma live`` uses the real API and spends credits.
 ``--url ws://host:port/ws --token ...`` talks to a gateway that is already running.
 """
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .client import CallResult, probe_duration, stream_file
 from .harness import Stack
-from .mock_velma import SCENARIOS, load_manifest
+from .mock_velma import SCENARIOS, fixtures_dir, load_manifest
 from .protocol import tag_counts
 
 
@@ -29,19 +29,38 @@ def _describe(message: dict) -> str | None:
     return None
 
 
+def resolve_audio(arg: str) -> Path | None:
+    """A file path, or the id of a bundled fixture clip such as ``PLN-01``."""
+    path = Path(arg)
+    if path.is_file():
+        return path
+    try:
+        manifest = load_manifest()
+    except FileNotFoundError:
+        return None
+    for clip in manifest:
+        if clip["script_id"] == arg:
+            return fixtures_dir() / clip["file"]
+    return None
+
+
 def _duration(path: Path, given: float | None) -> float | None:
     if given:
         return given
-    for clip in load_manifest():
+    try:
+        manifest = load_manifest()
+    except FileNotFoundError:  # a custom FIXTURES_DIR without a manifest
+        manifest = []
+    for clip in manifest:
         if clip["file"].endswith(path.name):
             return clip["duration_sec"]
     return probe_duration(path)
 
 
 async def run(args: argparse.Namespace) -> int:
-    path = Path(args.audio)
-    if not path.is_file():
-        print(f"No such file: {path}", file=sys.stderr)
+    path = resolve_audio(args.audio)
+    if path is None:
+        print(f"No such file or fixture clip: {args.audio}", file=sys.stderr)
         return 2
     duration = _duration(path, args.duration)
     params = {k: v for k, v in (("audio_format", args.audio_format), ("sample_rate", args.sample_rate), ("num_channels", args.num_channels), ("language", args.language)) if v}
@@ -94,7 +113,7 @@ async def run(args: argparse.Namespace) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("audio", help="audio file, for example fixtures/audio/PLN-01.mp3")
+    parser.add_argument("audio", help="a fixture clip id such as PLN-01, or an audio file")
     parser.add_argument("--velma", choices=("mock", "live"), default="mock")
     parser.add_argument("--scenario", choices=SCENARIOS, default="redact", help="mock scenario (default redact)")
     parser.add_argument("--speed", type=float, default=4.0, help="playback speed (1 = real time)")

@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 
 from .app import create_app
 from .config import Settings
@@ -25,7 +25,7 @@ class Served:
     def __init__(self, app: FastAPI):
         self.app = app
         self._server = uvicorn.Server(
-            uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", ws_max_size=256 * 1024,
+            uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", access_log=False, ws_max_size=256 * 1024,
                            timeout_graceful_shutdown=2)
         )
         self._task: asyncio.Task | None = None
@@ -52,11 +52,18 @@ def capture_app() -> FastAPI:
     app = FastAPI()
     app.state.webhooks = []
     app.state.llm = []
+    app.state.hook_delay = 0.0  # seconds each webhook call takes, to test slow receivers
+    app.state.hook_failures = 0  # fail this many calls with HTTP 503 first, to test retries
 
     @app.post("/hook")
-    async def hook(request: Request) -> dict:
+    async def hook(request: Request) -> Response:
+        if app.state.hook_delay:
+            await asyncio.sleep(app.state.hook_delay)
+        if app.state.hook_failures > 0:
+            app.state.hook_failures -= 1
+            return Response(status_code=503)
         app.state.webhooks.append({"headers": dict(request.headers), "body": (await request.body()).decode()})
-        return {"ok": True}
+        return Response(content='{"ok": true}', media_type="application/json")
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request) -> dict:
@@ -111,6 +118,7 @@ class Stack:
             velma_url=velma_url,
             capacity_wait_s=0.3,
             done_timeout_s=2.0,
+            webhook_backoff_s=0.01,
             gateway_token="test-token",
             out_dir=str(self.dir / "out"),
             webhook_url=f"{base}/hook" if self._with_webhook else "",

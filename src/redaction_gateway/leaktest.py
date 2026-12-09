@@ -72,6 +72,7 @@ async def run(args: argparse.Namespace) -> int:
         return 2
 
     capture = _LogCapture()
+    capture.addFilter(lambda record: not record.name.startswith(("uvicorn", "websockets.server", "caller")))  # the mock servers and the test caller log their own side
     capture.setFormatter(logging.Formatter("%(name)s %(levelname)s %(message)s"))
     root = logging.getLogger()
     root.addHandler(capture)
@@ -109,8 +110,14 @@ async def run(args: argparse.Namespace) -> int:
                 "files (transcripts, LLM summaries)": _read_tree(Path(stack.settings.out_dir)),
                 "webhook bodies": "\n".join(w["body"] for w in stack.capture.state.webhooks),
                 "LLM requests": json.dumps(stack.capture.state.llm),
-                "audit database": Path(stack.settings.db_path).read_bytes().decode("latin-1"),
+                "audit database": stack.store.dump(),
                 "gateway logs": "\n".join(capture.lines),
+            }
+            secrets = {
+                "Velma API key": stack.settings.velma_api_key,
+                "gateway token": stack.settings.gateway_token,
+                "LLM API key": stack.settings.llm_api_key,
+                "webhook secret": stack.settings.webhook_secret,
             }
             lag = stack.store.lag_stats()
             webhook_count = len(stack.capture.state.webhooks)
@@ -118,6 +125,14 @@ async def run(args: argparse.Namespace) -> int:
     finally:
         root.removeHandler(capture)
         root.setLevel(previous_level)
+
+    # Credentials must not appear anywhere either, not only the planted values.
+    for secret_name, secret in secrets.items():
+        if not secret:
+            continue
+        for surface, text in surfaces.items():
+            if secret in text:
+                leaks.append(Leak("-", surface, f"the {secret_name}"))
 
     rows = []
     for clip in clips:
@@ -147,6 +162,7 @@ async def run(args: argparse.Namespace) -> int:
     audio_s = sum(c["duration_sec"] for c in clips)
     print(f"{len(clips)} clips, {audio_s:.0f}s of audio, speed x{args.speed:g}, {time.monotonic() - started:.0f}s wall time")
     print(f"Searched: {', '.join(surfaces)}" + (", redacted audio (re-transcribed)" if args.check_audio else ""))
+    print(f"Also searched for: {', '.join(name for name, secret in secrets.items() if secret)}")
     print(f"Received by the sinks: {webhook_count} webhook calls, {llm_count} LLM requests\n")
     print(f"{'clip':<9}{'entity class':<30}{'planted value':<28}{'tags':>5}  result")
     for sid, entity, value, tags, verdict in rows:

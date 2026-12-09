@@ -31,3 +31,23 @@ async def test_a_value_left_in_the_transcript_fails_the_build(tmp_path, capsys):
 
 async def test_a_blocked_call_is_not_reported_as_clean(tmp_path):
     assert await run(args(tmp_path, scenario="credits", clips=["PLN-01"])) == 1
+
+
+async def test_a_credential_in_the_logs_fails_the_run_even_when_no_planted_value_leaks(tmp_path, monkeypatch, capsys):
+    import logging
+
+    from redaction_gateway.sinks import FileSink
+
+    original = FileSink.finish
+
+    async def noisy_finish(self, call_id, status, duration_ms):
+        logging.getLogger("gateway.test").debug("connecting with token test-token and key mock-key")
+        await original(self, call_id, status, duration_ms)
+
+    monkeypatch.setattr(FileSink, "finish", noisy_finish)
+    assert await run(args(tmp_path, clips=["PLN-01"])) == 1
+    report = json.loads((tmp_path / "report.json").read_text())
+    found = {(leak["surface"], leak["how"]) for leak in report["leaks"]}
+    assert ("gateway logs", "the gateway token") in found and ("gateway logs", "the Velma API key") in found
+    assert all(c["result"] == "ok" for c in report["clips"])  # the planted values themselves were clean
+    assert "Also searched for" in capsys.readouterr().out

@@ -13,16 +13,66 @@ from .app import create_app
 from .config import ConfigError, Settings
 
 
+def _parse_dotenv_value(raw: str) -> str:
+    """Quoted values keep everything inside the quotes. Unquoted values end at a ``#`` that follows a space."""
+    raw = raw.strip()
+    if raw[:1] in ("'", '"'):
+        end = raw.find(raw[0], 1)
+        if end != -1:
+            return raw[1:end]
+        return raw[1:]
+    for index, char in enumerate(raw):
+        if char == "#" and (index == 0 or raw[index - 1] in " \t"):
+            return raw[:index].rstrip()
+    return raw
+
+
 def load_dotenv(path: Path) -> None:
     """Minimal .env reader. Real environment variables win."""
     if not path.is_file():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        if "=" not in line:
             continue
         name, _, value = line.partition("=")
-        os.environ.setdefault(name.strip(), value.strip().strip("'\""))
+        os.environ.setdefault(name.strip(), _parse_dotenv_value(value))
+
+
+def banner(settings: Settings) -> list[str]:
+    """Startup lines. The token is printed only when the gateway generated it."""
+    outputs = [name for name, on in (
+        ("files in " + settings.out_dir, settings.out_dir),
+        ("webhook", settings.webhook_url),
+        ("LLM hand-off", settings.llm_base_url),
+    ) if on]  # fmt: skip
+    token = (
+        f"{settings.gateway_token}  (generated: set GATEWAY_TOKEN to keep one)"
+        if settings.token_generated
+        else "set by GATEWAY_TOKEN"
+    )
+    return [
+        f"Callers connect to : ws://{settings.host}:{settings.port}/ws   (header Authorization: Bearer <token>)",
+        f"Gateway token      : {token}",
+        f"Outputs            : caller echo{''.join(', ' + o for o in outputs)}",
+        "Fail closed        : any Velma error, protocol surprise, stall or idle caller stops all output for that call",
+    ]
+
+
+def uvicorn_options(settings: Settings) -> dict:
+    """The access log is off: it would write ``/ws?token=...`` and ``/api/calls?token=...`` to the log."""
+    return {
+        "host": settings.host,
+        "port": settings.port,
+        "log_level": settings.log_level,
+        "access_log": False,
+        "ws_max_size": settings.max_message_bytes,
+        "proxy_headers": True,
+    }
 
 
 def main() -> None:
@@ -37,23 +87,9 @@ def main() -> None:
         raise SystemExit(2)
 
     logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    outputs = [name for name, on in (
-        ("files in " + settings.out_dir, settings.out_dir),
-        ("webhook", settings.webhook_url),
-        ("LLM hand-off", settings.llm_base_url),
-    ) if on]  # fmt: skip
-    print(f"Callers connect to : ws://{settings.host}:{settings.port}/ws?token=<GATEWAY_TOKEN>")
-    print(f"Gateway token      : {settings.gateway_token}")
-    print(f"Outputs            : caller echo{''.join(', ' + o for o in outputs)}")
-    print("Fail closed        : any Velma error, protocol surprise or stall stops all output for that call")
-    uvicorn.run(
-        create_app(settings),
-        host=settings.host,
-        port=settings.port,
-        log_level=settings.log_level,
-        ws_max_size=settings.max_message_bytes,
-        proxy_headers=True,
-    )
+    for line in banner(settings):
+        print(line)
+    uvicorn.run(create_app(settings), **uvicorn_options(settings))
 
 
 if __name__ == "__main__":

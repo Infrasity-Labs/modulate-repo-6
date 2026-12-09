@@ -37,7 +37,7 @@
     {
       "script_id": "BI-01",
       "entity_class": "Beneficiary info",
-      "tags": 3,
+      "tags": 2,
       "result": "ok"
     },
     {
@@ -68,8 +68,8 @@
   "leaks": [],
   "lag": {
     "utterances": 19,
-    "p50_ms": 1062,
-    "p95_ms": 1629,
-    "max_ms": 1658
+    "p50_ms": 1844,
+    "p95_ms": 2454,
+    "max_ms": 3381
   }
 }

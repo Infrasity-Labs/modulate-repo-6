@@ -80,14 +80,22 @@ def tag_counts(text: str) -> dict[str, int]:
     return {name: n for name, n in sorted(counts.items()) if n}
 
 
+# A valid marker is exactly <pii:category></pii:category> or <phi></phi>, nothing but whitespace between.
+_EMPTY_PII = re.compile(r"<pii:([A-Za-z0-9_\-]+)>\s*</pii:\1>")
+_EMPTY_PHI = re.compile(r"<phi>\s*</phi>")
+_TAG_FRAGMENT = re.compile(r"<\s*/?\s*(?:pii|phi)|</\s*p", re.I)
+
+
 def _check_tags_are_empty(text: str) -> None:
-    """A tag with content between its markers means a sensitive value came through."""
-    for match in _PII_TAG.finditer(text):
-        if match.group(2).strip():
-            raise ProtocolViolation("a redaction tag carries content")
-    for match in _PHI_TAG.finditer(text):
-        if match.group(1).strip():
-            raise ProtocolViolation("a redaction tag carries content")
+    """Fail closed on any tag that is not exactly an empty marker.
+
+    Valid empty markers are removed first. If any ``<pii``, ``<phi`` or ``</p`` fragment is
+    left, it was malformed (unclosed, mismatched, upper case, self-closing, padded) or
+    carried content, and a sensitive value may be sitting next to it.
+    """
+    stripped = _EMPTY_PHI.sub("", _EMPTY_PII.sub("", text))
+    if _TAG_FRAGMENT.search(stripped):
+        raise ProtocolViolation("a redaction tag is malformed or carries content")
 
 
 def _int(obj: dict, key: str) -> int:
