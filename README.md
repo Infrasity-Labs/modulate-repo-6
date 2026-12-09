@@ -6,7 +6,7 @@
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white">
   <img alt="WebSocket" src="https://img.shields.io/badge/WebSocket-gateway-1b1917">
   <img alt="Modulate Velma" src="https://img.shields.io/badge/Modulate-Velma-E5483D">
-  <img alt="59 tests" src="https://img.shields.io/badge/tests-60%20passing-1C9A68">
+  <img alt="59 tests" src="https://img.shields.io/badge/tests-61%20passing-1C9A68">
   <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-lightgrey">
 </p>
 
@@ -295,7 +295,7 @@ Velma allows 3 concurrent connections per model by default. The gateway enforces
 uv run pytest -q
 ```
 
-60 tests in about 20 seconds, no network. They cover the frame pairing rules, Velma's parameter rules, the stream pool, the guard's invariant (nothing delivered after a trip), leak detection, and end-to-end calls through the real HTTP and WebSocket stack against the mock Velma: a clean call reaching every sink, nine failure scenarios each stopping all output with no value in any sink, stall, bad parameters, no free slot, wrong token, caller hang-up, a dead webhook, the audit API, and the leak test passing on clean output and failing on a planted leak.
+61 tests in about 20 seconds, no network. They cover the frame pairing rules, Velma's parameter rules, the stream pool, the guard's invariant (nothing delivered after a trip), leak detection, and end-to-end calls through the real HTTP and WebSocket stack against the mock Velma: a clean call reaching every sink, nine failure scenarios each stopping all output with no value in any sink, stall, bad parameters, no free slot, wrong token, caller hang-up, a dead webhook, the audit API, and the leak test passing on clean output and failing on a planted leak.
 
 ## Verification status
 
