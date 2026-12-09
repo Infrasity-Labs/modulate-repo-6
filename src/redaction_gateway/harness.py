@@ -15,19 +15,37 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, Request, Response
 
+from .__main__ import uvicorn_options
 from .app import create_app
 from .config import Settings
+from .logsetup import install_log_filters
 from .mock_velma import ENDPOINT, create_mock_app
 from .velma import VELMA_STREAM_URL
 
 
 class Served:
-    def __init__(self, app: FastAPI):
+    """An app on a free port. The options default to what a test receiver needs.
+
+    The gateway itself is started with ``uvicorn_options(settings)``, exactly as ``main`` does, and every
+    server gets the same log filters.
+    """
+
+    def __init__(self, app: FastAPI, **options):
         self.app = app
-        self._server = uvicorn.Server(
-            uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", access_log=False, ws_max_size=256 * 1024,
-                           timeout_graceful_shutdown=2)
+        config = uvicorn.Config(
+            app,
+            **{
+                "host": "127.0.0.1",
+                "port": 0,
+                "log_level": "warning",
+                "access_log": False,
+                "ws_max_size": 256 * 1024,
+                "timeout_graceful_shutdown": 2,
+                **options,
+            },
         )
+        install_log_filters()
+        self._server = uvicorn.Server(config)
         self._task: asyncio.Task | None = None
         self.port = 0
 
@@ -130,7 +148,9 @@ class Stack:
         )
         self.settings = dataclasses.replace(self.settings, **self._overrides)
         self.app = create_app(self.settings)
-        gateway = await Served(self.app).start()
+        gateway = await Served(
+            self.app, **{**uvicorn_options(self.settings), "host": "127.0.0.1", "port": 0, "timeout_graceful_shutdown": 2}
+        ).start()
         self._servers.append(gateway)
         self.ws_url = f"ws://127.0.0.1:{gateway.port}/ws"
         self.http_url = f"http://127.0.0.1:{gateway.port}"

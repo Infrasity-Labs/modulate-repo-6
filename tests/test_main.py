@@ -42,9 +42,9 @@ def test_missing_file_is_not_an_error(tmp_path):
 def test_banner_prints_only_a_generated_token():
     generated = Settings.from_env({"VELMA_API_KEY": "k"})
     assert generated.gateway_token in "\n".join(banner(generated))
-    chosen = Settings.from_env({"VELMA_API_KEY": "k", "GATEWAY_TOKEN": "s3cret-tok"})
+    chosen = Settings.from_env({"VELMA_API_KEY": "k", "GATEWAY_TOKEN": "s3cret-token-123456"})
     text = "\n".join(banner(chosen))
-    assert "s3cret-tok" not in text and "GATEWAY_TOKEN" in text
+    assert "s3cret-token-123456" not in text and "GATEWAY_TOKEN" in text
     assert "?token=" not in text and "Bearer" in text
 
 

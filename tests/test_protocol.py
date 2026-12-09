@@ -146,3 +146,20 @@ def test_well_formed_empty_markers_pass_untouched():
 def test_ordinary_text_with_angle_brackets_is_not_mistaken_for_a_tag():
     (event,) = Pairing().text(utterance("if x < 5 and y > 3 then say hello", clip=None))
     assert event.text.startswith("if x < 5")
+
+
+@pytest.mark.parametrize(
+    "category",
+    ["name", "professional_license", "account_balance", "us.ssn", "credit-card", "address:street", "id2", "ÜberName", "a+b"],
+)
+def test_any_category_that_cannot_break_out_of_the_tag_is_accepted(category):
+    text = f"x <pii:{category}></pii:{category}> y"
+    (event,) = Pairing().text(utterance(text, clip=None))
+    assert event.text == text
+    assert tag_counts(text) == {category: 1}
+
+
+@pytest.mark.parametrize("category", ["a b", "a/b", "a<b", "a>b"])
+def test_a_category_that_could_break_out_is_not_accepted(category):
+    with pytest.raises(ProtocolViolation):
+        Pairing().text(utterance(f"x <pii:{category}></pii:{category}> y", clip=None))

@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 from .velma import VELMA_STREAM_URL
 
 LOG_LEVELS = ("debug", "info", "warning", "error", "critical")
+MIN_TOKEN_LENGTH = 16
+MESSAGE_LIMIT_BYTES = 256 * 1024  # the WebSocket message size the server accepts from callers
 
 
 class ConfigError(ValueError):
@@ -34,6 +36,11 @@ class Settings:
     # No caller audio for this long, before or during the call: the call is idle.
     idle_timeout_s: float = 30.0
     max_call_s: float = 3600.0
+    # A caller must keep sending at least this many bytes per second, measured over each window
+    # of ``rate_window_s``. A trickle of one byte every 0.4 s would otherwise keep a call (and a
+    # Velma slot) alive for ``max_call_s``. 0 turns the check off.
+    min_audio_bytes_per_s: int = 200
+    rate_window_s: float = 10.0
     # Audio held while Velma connects or lags, in bytes (not chunks: callers choose the chunk size).
     max_buffered_bytes: int = 8 * 1024 * 1024
 
@@ -45,6 +52,7 @@ class Settings:
     # Callers
     gateway_token: str = ""
     token_generated: bool = False
+    max_message_bytes: int = MESSAGE_LIMIT_BYTES
 
     # Sinks (empty = off)
     out_dir: str = "out"
@@ -63,7 +71,6 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8080
     db_path: str = "gateway.db"
-    max_message_bytes: int = 256 * 1024
     log_level: str = "info"
 
     @classmethod
@@ -125,6 +132,11 @@ class Settings:
             log_level = "info"
 
         token = text("GATEWAY_TOKEN")
+        if token and len(token) < MIN_TOKEN_LENGTH:
+            problems.append(
+                f"GATEWAY_TOKEN must be at least {MIN_TOKEN_LENGTH} characters. "
+                "Make one with: python -c \"import secrets; print(secrets.token_urlsafe(24))\""
+            )
         settings = cls(
             velma_api_key=api_key,
             velma_url=velma_url,
@@ -134,7 +146,10 @@ class Settings:
             done_timeout_s=num("DONE_TIMEOUT_SECONDS", 20.0, float, gt=0),
             idle_timeout_s=num("IDLE_TIMEOUT_SECONDS", 30.0, float, gt=0),
             max_call_s=num("MAX_CALL_SECONDS", 3600.0, float, gt=0),
-            max_buffered_bytes=num("MAX_BUFFERED_BYTES", 8 * 1024 * 1024, int, ge=64 * 1024, le=256 * 1024 * 1024),
+            min_audio_bytes_per_s=num("MIN_AUDIO_BYTES_PER_SECOND", 200, int, ge=0, le=1_000_000),
+            rate_window_s=num("RATE_WINDOW_SECONDS", 10.0, float, gt=0),
+            # At least one whole message, or a single legal frame would be refused as a backlog.
+            max_buffered_bytes=num("MAX_BUFFERED_BYTES", 8 * 1024 * 1024, int, ge=MESSAGE_LIMIT_BYTES, le=256 * 1024 * 1024),
             start_padding_ms=num("START_REDACTION_PADDING_MS", 100, int, ge=0, le=5000),
             end_padding_ms=num("END_REDACTION_PADDING_MS", 0, int, ge=0, le=5000),
             speaker_diarization=flag != "false",

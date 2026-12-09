@@ -9,3 +9,5 @@ dist/
 out/
 kept/
 redacted.mp3
+*.db-wal
+*.db-shm

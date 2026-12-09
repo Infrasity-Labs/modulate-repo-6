@@ -67,7 +67,12 @@ class ErrorOut:
 Event = UtteranceOut | DoneOut | ErrorOut
 
 # Empty marker tags: <pii:name></pii:name> and <phi></phi>.
-_PII_TAG = re.compile(r"<pii:([A-Za-z0-9_\-]+)>(.*?)</pii:\1>", re.S)
+# The category is whatever Velma names the entity type. Its docs give no list, so the pattern accepts any
+# run of characters that cannot break out of the tag: live Velma has returned professional_license,
+# account_balance, firstname, lastname and beneficiary. A category the pattern rejected would block every
+# call that contains it.
+_CATEGORY = r"[^\s<>/]+"
+_PII_TAG = re.compile(rf"<pii:({_CATEGORY})>(.*?)</pii:\1>", re.S)
 _PHI_TAG = re.compile(r"<phi>(.*?)</phi>", re.S)
 
 
@@ -81,7 +86,7 @@ def tag_counts(text: str) -> dict[str, int]:
 
 
 # A valid marker is exactly <pii:category></pii:category> or <phi></phi>, nothing but whitespace between.
-_EMPTY_PII = re.compile(r"<pii:([A-Za-z0-9_\-]+)>\s*</pii:\1>")
+_EMPTY_PII = re.compile(rf"<pii:({_CATEGORY})>\s*</pii:\1>")
 _EMPTY_PHI = re.compile(r"<phi>\s*</phi>")
 _TAG_FRAGMENT = re.compile(r"<\s*/?\s*(?:pii|phi)|</\s*p", re.I)
 

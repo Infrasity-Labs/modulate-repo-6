@@ -51,3 +51,19 @@ async def test_a_credential_in_the_logs_fails_the_run_even_when_no_planted_value
     assert ("gateway logs", "the gateway token") in found and ("gateway logs", "the Velma API key") in found
     assert all(c["result"] == "ok" for c in report["clips"])  # the planted values themselves were clean
     assert "Also searched for" in capsys.readouterr().out
+
+
+async def test_a_gateway_token_in_a_header_or_url_log_line_fails_the_run(tmp_path, monkeypatch, capsys):
+    from redaction_gateway import harness, logsetup
+
+    logsetup.remove_log_filters()
+    monkeypatch.setattr(harness, "install_log_filters", lambda: None)  # what a gateway without the log filter looks like
+    try:
+        assert await run(args(tmp_path, clips=["PLN-01"])) == 1
+    finally:
+        logsetup.remove_log_filters()
+    report = json.loads((tmp_path / "report.json").read_text())
+    found = {(leak["surface"], leak["how"]) for leak in report["leaks"]}
+    assert ("gateway logs", "the gateway token") in found
+    assert all(c["result"] == "ok" for c in report["clips"])  # the planted values stayed out. Only the credential leaked
+    assert "token in the URL" in capsys.readouterr().out

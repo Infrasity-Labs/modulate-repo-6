@@ -48,6 +48,7 @@ class Inbox:
         self._queue: asyncio.Queue = asyncio.Queue()
         self._queued_bytes = 0
         self.first_audio_at: float | None = None
+        self.total_bytes = 0  # every audio byte received, for the data-rate check
         self.last_input_at = time.monotonic()
         self.ended = False
         self._input = asyncio.Event()
@@ -61,6 +62,7 @@ class Inbox:
             self.last_input_at = time.monotonic()
             data = message.get("bytes")
             if data is not None:
+                self.total_bytes += len(data)
                 if self.first_audio_at is None:
                     self.first_audio_at = self.last_input_at
                     self._input.set()
@@ -215,9 +217,22 @@ async def _pump(
 
     async def watchdog() -> None:
         deadline = started + s.max_call_s
+        # Data-rate check: over each window of rate_window_s the caller must send min_audio_bytes_per_s.
+        window_started, window_bytes = time.monotonic(), inbox.total_bytes  # bytes buffered while Velma connected do not count
         while True:
             await asyncio.sleep(WATCHDOG_TICK_S)
             now = time.monotonic()
+            if s.min_audio_bytes_per_s and not inbox.ended and inbox.first_audio_at is not None:
+                if window_started < inbox.first_audio_at:  # the first window starts with the first audio
+                    window_started, window_bytes = inbox.first_audio_at, 0
+                if now - window_started >= s.rate_window_s:
+                    rate = (inbox.total_bytes - window_bytes) / (now - window_started)
+                    if rate < s.min_audio_bytes_per_s:
+                        raise GatewayError(
+                            FailureKind.SLOW_CALLER,
+                            f"audio arrived at {rate:.0f} bytes/s, below the minimum of {s.min_audio_bytes_per_s}",
+                        )
+                    window_started, window_bytes = now, inbox.total_bytes
             if now > deadline:
                 raise GatewayError(FailureKind.MAX_DURATION, f"call ran past {s.max_call_s:g}s")
             if end_sent_at:

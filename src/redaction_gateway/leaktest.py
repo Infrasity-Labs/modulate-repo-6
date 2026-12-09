@@ -26,8 +26,10 @@ import time
 from pathlib import Path
 
 import httpx
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
 
-from .client import CallResult, stream_file
+from .client import CALLER_LOGGER, CallResult, stream_file
 from .harness import Stack
 from .leak import Leak, find_leak, transcribe
 from .mock_velma import SCENARIOS, fixtures_dir, load_manifest
@@ -72,19 +74,26 @@ async def run(args: argparse.Namespace) -> int:
         return 2
 
     capture = _LogCapture()
-    capture.addFilter(lambda record: not record.name.startswith(("uvicorn", "websockets.server", "caller")))  # the mock servers and the test caller log their own side
+    # Only the test caller's own connection is left out. Uvicorn, the mock servers and the gateway are all scanned.
+    capture.addFilter(lambda record: not record.name.startswith("caller"))
     capture.setFormatter(logging.Formatter("%(name)s %(levelname)s %(message)s"))
-    root = logging.getLogger()
-    root.addHandler(capture)
-    previous_level = root.level
-    root.setLevel(logging.DEBUG)
+    # uvicorn's loggers do not propagate to the root logger, so the handler goes on them too.
+    capture_loggers = [logging.getLogger(name) for name in ("", "uvicorn", "uvicorn.access")]
+    previous_level = capture_loggers[0].level
 
     results: dict[str, CallResult] = {}
     stt: dict[str, str] = {}
     leaks: list[Leak] = []
     started = time.monotonic()
     try:
-        async with Stack(args.scenario, live_api_key=live_key, done_timeout_s=60.0 if live_key else 2.0) as stack:
+        # log_level=debug: the gateway server runs with the options main() uses, at the most verbose level.
+        async with Stack(
+            args.scenario, live_api_key=live_key, done_timeout_s=60.0 if live_key else 2.0, log_level="debug"
+        ) as stack:
+            # Attach after the stack is up: building uvicorn's config resets its handlers.
+            for logger in capture_loggers:
+                logger.addHandler(capture)
+            capture_loggers[0].setLevel(logging.DEBUG)
             semaphore = asyncio.Semaphore(min(args.concurrency, stack.settings.velma_max_streams))
 
             async def one(clip: dict) -> None:
@@ -98,6 +107,15 @@ async def run(args: argparse.Namespace) -> int:
                     )
 
             await asyncio.gather(*(one(c) for c in clips))
+
+            # A browser cannot set headers, so it puts the token in the URL. That request line must not be logged either.
+            async with connect(f"{stack.ws_url}?token={stack.token}", logger=CALLER_LOGGER) as browser:
+                await browser.send("")
+                try:
+                    async for _ in browser:
+                        pass
+                except ConnectionClosed:
+                    pass
 
             if args.check_audio:
                 async with httpx.AsyncClient() as http:
@@ -123,8 +141,9 @@ async def run(args: argparse.Namespace) -> int:
             webhook_count = len(stack.capture.state.webhooks)
             llm_count = len(stack.capture.state.llm)
     finally:
-        root.removeHandler(capture)
-        root.setLevel(previous_level)
+        for logger in capture_loggers:
+            logger.removeHandler(capture)
+        capture_loggers[0].setLevel(previous_level)
 
     # Credentials must not appear anywhere either, not only the planted values.
     for secret_name, secret in secrets.items():
@@ -163,6 +182,7 @@ async def run(args: argparse.Namespace) -> int:
     print(f"{len(clips)} clips, {audio_s:.0f}s of audio, speed x{args.speed:g}, {time.monotonic() - started:.0f}s wall time")
     print(f"Searched: {', '.join(surfaces)}" + (", redacted audio (re-transcribed)" if args.check_audio else ""))
     print(f"Also searched for: {', '.join(name for name, secret in secrets.items() if secret)}")
+    print("Also probed: a browser-style connection with the token in the URL, and every log line at debug")
     print(f"Received by the sinks: {webhook_count} webhook calls, {llm_count} LLM requests\n")
     print(f"{'clip':<9}{'entity class':<30}{'planted value':<28}{'tags':>5}  result")
     for sid, entity, value, tags, verdict in rows:

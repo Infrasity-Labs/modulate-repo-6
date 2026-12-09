@@ -6,7 +6,7 @@
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white">
   <img alt="WebSocket" src="https://img.shields.io/badge/WebSocket-gateway-1b1917">
   <img alt="Modulate Velma" src="https://img.shields.io/badge/Modulate-Velma-E5483D">
-  <img alt="136 tests" src="https://img.shields.io/badge/tests-136%20passing-1C9A68">
+  <img alt="175 tests" src="https://img.shields.io/badge/tests-175%20passing-1C9A68">
   <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-lightgrey">
 </p>
 
@@ -106,7 +106,7 @@ flowchart LR
     E --> H["queue: webhook<br/>retries, sequence numbers"]
     E --> I["queue: LLM sink<br/>collects text, calls the<br/>model at call end"]
     E -.->|"counts and timings"| J[("Audit log<br/>SQLite")]
-    W["Watchdog<br/>idle, max duration,<br/>done timeout"] -.-> E
+    W["Watchdog<br/>idle, data rate, max duration,<br/>done timeout"] -.-> E
 ```
 
 1. **Connect.** The caller opens `/ws` with its token and gets `ready`. Audio parameters are checked against Velma's rules first.
@@ -116,7 +116,7 @@ flowchart LR
 5. **Check and release.** Types, timings and tags are validated, and every message is rebuilt from checked fields. A tag that is not exactly an empty marker is a failure. The guard then queues the event for every sink. Each sink has its own queue and worker, so a slow caller socket does not delay the webhook.
 6. **Finish.** After `done`, queued output is flushed and sinks are told how the call ended. The LLM hand-off runs only for completed calls.
 
-**Tags.** A valid marker is exactly `<pii:category></pii:category>` or `<phi></phi>`. The gateway strips those, and if any `<pii`, `<phi` or `</p` fragment is left, the call fails. Unclosed (`<pii:ssn>123-45-6789`), mismatched, upper-case, padded (`<phi >`) and self-closing (`<pii:ssn/>`) tags all fail, because a value may be sitting next to them.
+**Tags.** A valid marker is exactly `<pii:category></pii:category>` or `<phi></phi>`, where the category is any run of characters that cannot break out of the tag (no whitespace, `<`, `>` or `/`). Velma's docs give no list of categories, and live it has returned `professional_license`, `account_balance`, `firstname`, `lastname` and `beneficiary`, so the pattern is deliberately loose: a category it refused would block every call that contains it. The gateway strips those, and if any `<pii`, `<phi` or `</p` fragment is left, the call fails. Unclosed (`<pii:ssn>123-45-6789`), mismatched, upper-case, padded (`<phi >`) and self-closing (`<pii:ssn/>`) tags all fail, because a value may be sitting next to them.
 
 **Caller protocol.** Send the token as `Authorization: Bearer <token>`, then binary audio frames, then an empty text frame (`""`). Any other text frame is refused (`bad_request`). Raw audio (`mulaw`, `s16le`...) needs `audio_format`, `sample_rate` and `num_channels` in the URL, containers (`mp3`, `wav`...) must not send the last two, same as [Velma](https://docs.modulate.ai/api-reference/redaction/streaming). Optional: `language`, and `realtime=false` when streaming faster than real time. Redaction padding is a server setting callers cannot change.
 
@@ -146,6 +146,7 @@ There is one policy: **stop**. Each failure has a name so you can alert on it. I
 | `protocol` | A binary frame nobody announced, audio announced and not sent, an unknown message type, a malformed field, a malformed or loaded tag, anything after `done` |
 | `stall` | No `done` within `DONE_TIMEOUT_SECONDS` of the caller ending the audio |
 | `idle` | No caller audio for `IDLE_TIMEOUT_SECONDS`, before or during the call |
+| `slow_caller` | Audio arrived below `MIN_AUDIO_BYTES_PER_SECOND` over a `RATE_WINDOW_SECONDS` window. A caller trickling one byte every 0.4 s would otherwise hold a Velma slot until `MAX_CALL_SECONDS` |
 | `max_duration` | The call ran past `MAX_CALL_SECONDS` |
 | `backlog` | Caller audio queued past `MAX_BUFFERED_BYTES` while Velma was slow, or the caller stopped reading its output |
 | `internal` | A bug in the gateway. Logged without a traceback, which could carry the Velma URL |
@@ -168,7 +169,7 @@ flowchart TD
 - The guard is the only path to a sink. Once it trips, a late frame or a retry cannot push output past it.
 - Output queued before the trip was already validated, so it is flushed (for up to 2 s) and every sink ends on the same prefix of the call. Nothing queued after the trip.
 - A failing sink (a dead webhook, a full disk) is logged as `sink_error` and does not stop the others. It never receives anything unredacted.
-- Webhook posts are retried on network errors, 5xx and 429 (`WEBHOOK_RETRIES`, default 2). Each utterance carries a `sequence` number and `call.completed` carries `utterances`, so a receiver can tell when one is missing.
+- Webhook posts are retried on network errors, 5xx and 429 (`WEBHOOK_RETRIES`, default 2). Each utterance carries a `sequence` number and `call.completed` carries `utterances`, so a receiver can tell when one is missing. **Receivers must de-duplicate on `(call_id, sequence)`:** a retry after a timeout can deliver the same utterance twice.
 
 ## The leak test
 
@@ -188,7 +189,7 @@ VELMA_API_KEY=... uv run gateway-leaktest --velma live --speed 1 --check-audio -
   <img src="docs/screenshots/shot-leaktest.png" alt="gateway-leaktest against live Velma: 10 clips, 0 leaks" width="92%">
 </p>
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the tests and the mock leak test on every push and pull request, and the live one on pushes when a `VELMA_API_KEY` secret is set.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the tests and the mock leak test on every push and pull request, and the live one on pushes when a `VELMA_API_KEY` secret is set. The key is visible to that one step only.
 
 ## Configuration
 
@@ -197,24 +198,25 @@ Everything is an environment variable. [`.env.example`](.env.example) lists ever
 | Variable | Default | Purpose |
 | - | - | - |
 | `VELMA_API_KEY` | required | Velma key |
-| `GATEWAY_TOKEN` | random | Callers and the audit API need it. A random one is printed at startup if unset. A configured one is never printed |
+| `GATEWAY_TOKEN` | random | Callers and the audit API need it. At least 16 characters. A random one is printed at startup if unset. A configured one is never printed |
 | `VELMA_MAX_STREAMS` | `3` | Local cap on concurrent Velma streams. Velma's default is 3 per model |
 | `START_REDACTION_PADDING_MS` / `END_REDACTION_PADDING_MS` | `100` / `0` | Extra silence around each redacted range. Raise the end padding if trailing syllables survive |
 | `OUT_DIR` | `out` | Transcripts, redacted MP3 and LLM summaries per call. Empty turns the file sink off |
 | `WEBHOOK_URL`, `WEBHOOK_SECRET` | empty | One JSON POST per utterance and call end, no audio. HMAC-SHA256 in `X-Gateway-Signature` |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | empty | Hand the redacted transcript of a finished call to an OpenAI-compatible `/chat/completions` |
 | `IDLE_TIMEOUT_SECONDS` / `MAX_CALL_SECONDS` | `30` / `3600` | Silent callers and over-long calls are blocked and free their slot |
-| `MAX_BUFFERED_BYTES` | `8388608` | Audio held while Velma connects or lags. Bytes, not chunks, because callers choose the chunk size |
+| `MIN_AUDIO_BYTES_PER_SECOND` / `RATE_WINDOW_SECONDS` | `200` / `10` | Slow callers are blocked. 0 turns the check off |
+| `MAX_BUFFERED_BYTES` | `8388608` | Audio held while Velma connects or lags. Bytes, not chunks, because callers choose the chunk size. At least 262144 (one whole message) |
 | `DONE_TIMEOUT_SECONDS` | `20` | How long Velma has to send `done` after the audio ends |
-| `DB_PATH`, `LOG_LEVEL` | `gateway.db`, `info` | Audit log, log level. Safe at `debug` |
+| `DB_PATH`, `LOG_LEVEL` | `gateway.db`, `info` | Audit log, log level. At `debug` the token, the Velma key and caller audio stay out of the logs (see Security). Websocket frames are still logged as truncated heads and tails, which hold no transcript text |
 
-Bad values stop startup with one readable list: non-finite or non-positive timeouts, a port outside 1 to 65535, padding over 5000 ms, a `VELMA_STREAM_URL` that is not `ws://` or `wss://`, an unknown `LOG_LEVEL`. `.env` supports `export KEY=value` lines and `# comments` after a value.
+Bad values stop startup with one readable list: non-finite or non-positive timeouts, a port outside 1 to 65535, padding over 5000 ms, a `VELMA_STREAM_URL` that is not `ws://` or `wss://`, an unknown `LOG_LEVEL`, a `GATEWAY_TOKEN` under 16 characters, a `MAX_BUFFERED_BYTES` under one message. `.env` supports `export KEY=value` lines and `# comments` after a value.
 
 **Audit log.** SQLite in WAL mode. Per utterance: id, timings, speaker, language, character count, tag counts by category, audio window and lag. Never text, never audio. Read it with `GET /api/calls`, `/api/calls/{id}` and `/api/stats` (token required) and `GET /healthz`. Velma's streaming endpoint returns no `redaction_ranges` (only batch does), so the log holds tag counts and clip windows instead. Lag is recorded only for callers that stream in real time.
 
 **Security.**
-- **Token.** Send `Authorization: Bearer <token>`, compared in constant time. Browsers cannot set headers on a WebSocket, so `?token=` also works, but a token in a URL lands in proxy logs and browser history. The gateway's own access log is off, so it never writes `/ws?token=...`.
-- **Velma key.** Lives in `.env` or the environment. Velma's WebSocket URLs carry it in the query string, so connection logs go through a logger that masks `api_key=` and drops audio bytes (checked at `debug` in the tests). Errors are scrubbed, and a bad `VELMA_STREAM_URL` is rejected at startup before it can appear in an exception.
+- **Token.** Send `Authorization: Bearer <token>`, compared in constant time, and use at least 16 characters. Browsers cannot set headers on a WebSocket, so `?token=` also works, but a token in a URL lands in proxy logs and browser history. The gateway's access log is off, and a filter on uvicorn's loggers masks `token=` and `api_key=` values and drops `Authorization` header lines and `BINARY` frame lines (caller audio), so at `info` the line is `WebSocket /ws?token=***` and at `debug` no header or audio line appears. The leak test runs the server with `main()`'s options at `debug` and fails if the token shows up in any log line, header or URL.
+- **Velma key.** Lives in `.env` or the environment. Velma's WebSocket URLs carry it in the query string, so connection logs go through a logger that masks `api_key=` and drops audio bytes (checked at `debug` in the tests and by the live leak test). Errors are scrubbed, and a bad `VELMA_STREAM_URL` is rejected at startup before it can appear in an exception.
 - **Webhooks.** Verify `X-Gateway-Signature` against the raw body.
 - Rotate any key pasted into a chat, ticket or commit.
 
@@ -241,7 +243,7 @@ Bad values stop startup with one readable list: non-finite or non-positive timeo
 uv run pytest -q
 ```
 
-136 tests in about 35 seconds, no network: frame pairing and malformed tags, parameter and config rules, the stream pool, the guard (nothing accepted after a trip, slow sinks isolated, queued output flushed), sinks and webhook retries, the audit store, `.env` loading, key-not-in-logs, and end-to-end calls through the real HTTP and WebSocket stack against the mock Velma: nine Velma failure scenarios that must stop all output, idle callers that must not hold the pool, call limits, refused frames, tokens, hang-ups with no traceback, and the leak test passing on clean output and failing on a planted value or a credential in the logs.
+175 tests in about 40 seconds, no network: frame pairing, malformed tags and category names, parameter and config rules, the stream pool, the guard (nothing accepted after a trip, slow sinks isolated, queued output flushed), sinks and webhook retries, the audit store, `.env` loading, the uvicorn log filter against a real debug-level server, key-not-in-logs, and end-to-end calls through the real HTTP and WebSocket stack against the mock Velma: nine Velma failure scenarios that must stop all output, idle and slow callers that must not hold the pool, call limits, refused frames, tokens, hang-ups with no traceback, and the leak test passing on clean output and failing on a planted value or a credential in the logs.
 
 ## Verification status
 
@@ -249,8 +251,8 @@ uv run pytest -q
 | - | - |
 | Pairing, tags, parameter rules, guard, config, leak detection, store, `.env` | Unit tests |
 | Ingest, every sink, every failure path, limits, audit log | End-to-end tests against a **mock** Velma that follows the documented frames and close codes |
-| **Live Velma streaming redaction** (MP3 input) | `gateway-leaktest --velma live --speed 1 --check-audio`, all 10 clips, 2026-12-09, New Delhi, India, after the refactor: 0 of 10 planted values came out anywhere, including the re-transcribed redacted audio, the Velma key and gateway token appeared in no output or log, and all 10 clips had a redaction tag |
-| **Live latency** | Lag after the end of speech over 19 utterances: p50 1844 ms, p95 2454 ms, max 3381 ms. It includes Velma ending the utterance at a pause and, since the gateway now connects to Velma only when audio arrives, the connection set-up on every call (the same run before that change: p50 1062 ms, p95 1629 ms). Report: [results/live-leaktest.json](results/live-leaktest.json) |
+| **Live Velma streaming redaction** (MP3 input) | `gateway-leaktest --velma live --speed 1 --check-audio`, all 10 clips, 2026-12-09, New Delhi, India, after the log filter landed: 0 of 10 planted values came out anywhere, including the re-transcribed redacted audio, the Velma key and gateway token appeared in no output or log line (the uvicorn and websocket loggers included, at `debug`, plus a browser-style connection with the token in the URL), and all 10 clips had a redaction tag |
+| **Live latency** | Lag after the end of speech over 19 utterances: p50 1969 ms, p95 2669 ms, max 2963 ms. It includes Velma ending the utterance at a pause and, since the gateway now connects to Velma only when audio arrives, the connection set-up on every call (before that change: p50 1062 ms, p95 1629 ms). Run-to-run spread is about 10 percent. Report: [results/live-leaktest.json](results/live-leaktest.json) |
 | **A bad key** | Velma closes with `4001`, mapped to `velma_auth`, the caller is told `blocked`, nothing is released |
 | **A non-editable install** | `pip install .` in a fresh venv, then `gateway-replay PLN-01` and `gateway-leaktest` run outside the checkout |
 
@@ -271,6 +273,7 @@ Velma named categories differently from the mock (`<pii:professional_license>`) 
 - **Up to 100 ms shorter.** When under 100 ms of audio trails the last utterance, Velma does not return it.
 - **Partial output after a trip.** Utterances released before a failure stay released. For all-or-nothing, commit them only on `call.completed` with `status: completed`.
 - **Idle means no audio frames.** A caller that sends nothing, not even silence, is dropped after `IDLE_TIMEOUT_SECONDS`.
+- **Silence suppression looks slow.** A source with Opus DTX sends about one byte every 0.4 s while quiet, which is below `MIN_AUDIO_BYTES_PER_SECOND`. Set it to `0` for such a source.
 - **Cost.** Every second of audio sent spends Velma credits.
 
 ## Contributing

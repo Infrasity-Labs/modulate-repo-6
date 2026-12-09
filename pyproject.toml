@@ -1,6 +1,6 @@
 [project]
 name = "voice-redaction-gateway"
-version = "0.2.0"
+version = "0.2.1"
 description = "A WebSocket gateway that sends only PII/PHI-redacted audio and text downstream, using Modulate Velma streaming redaction, and stops all output if Velma fails"
 readme = "README.md"
 keywords = ["pii", "phi", "redaction", "voice-agents", "websocket", "modulate", "velma", "privacy"]

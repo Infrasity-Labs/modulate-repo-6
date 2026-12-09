@@ -17,6 +17,7 @@ class FailureKind(str, Enum):
     BACKLOG = "backlog"  # audio piled up faster than Velma took it
     IDLE = "idle"  # the caller sent no audio for IDLE_TIMEOUT_SECONDS
     MAX_DURATION = "max_duration"  # the call ran past MAX_CALL_SECONDS
+    SLOW_CALLER = "slow_caller"  # audio arrived below MIN_AUDIO_BYTES_PER_SECOND
     BAD_REQUEST = "bad_request"  # the caller sent something other than audio or the end marker
     INTERNAL = "internal"  # a bug in the gateway itself
 

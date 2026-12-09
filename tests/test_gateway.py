@@ -264,11 +264,11 @@ async def test_text_other_than_the_end_marker_is_refused_not_ignored(clip):
 
 
 async def test_audio_beyond_the_byte_budget_is_refused_before_it_piles_up(clip):
-    async with Stack("stall", max_buffered_bytes=64 * 1024, done_timeout_s=30.0) as stack:
+    async with Stack("stall", max_buffered_bytes=256 * 1024, done_timeout_s=30.0) as stack:
         async with connect(stack.ws_url, additional_headers={"Authorization": f"Bearer {stack.token}"}, max_size=None) as ws:
             async def flood():
                 try:
-                    for _ in range(200):
+                    for _ in range(100):
                         await ws.send(b"\x00" * 32 * 1024)
                 except Exception:
                     pass
@@ -355,3 +355,41 @@ async def test_an_unexpected_error_is_labelled_internal_and_logged_without_trace
     ours = [r for r in caplog.records if r.name.startswith("gateway.session")]
     assert ours and all(r.exc_info is None for r in ours)  # no traceback, which could carry the URL
     assert self_key not in " ".join(r.getMessage() for r in ours)
+
+
+async def test_a_caller_trickling_one_byte_at_a_time_cannot_hold_a_slot(clip):
+    async with Stack("redact", min_audio_bytes_per_s=200, rate_window_s=0.5, idle_timeout_s=30.0, max_call_s=60.0) as stack:
+        async with connect(stack.ws_url, additional_headers={"Authorization": f"Bearer {stack.token}"}) as ws:
+            async def trickle():
+                try:
+                    while True:
+                        await ws.send(b"\x00")  # an idle timer never fires: something arrives every 0.1 s
+                        await asyncio.sleep(0.1)
+                except Exception:
+                    pass
+            task = asyncio.create_task(trickle())
+            try:
+                last = (await messages(ws))[-1]
+            finally:
+                task.cancel()
+        assert last == {"type": "blocked", "reason": "slow_caller"}
+        assert stack.pool.in_use == 0
+
+
+async def test_the_data_rate_check_can_be_turned_off(clip):
+    async with Stack("redact", min_audio_bytes_per_s=0, rate_window_s=0.3) as stack:
+        async with connect(stack.ws_url, additional_headers={"Authorization": f"Bearer {stack.token}"}) as ws:
+            for _ in range(8):
+                await ws.send(b"\x00")
+                await asyncio.sleep(0.1)
+            await ws.send("")
+            got = await messages(ws)
+        assert got[-1]["type"] == "done"
+
+
+async def test_a_caller_that_keeps_up_is_not_mistaken_for_a_slow_one(clip):
+    async with Stack("redact", min_audio_bytes_per_s=200, rate_window_s=0.3) as stack:
+        result = await stream_file(  # real time: about 10 KB/s for this clip
+            stack.ws_url, stack.token, clip_path(clip), duration_s=1.0, speed=1.0
+        )
+        assert result.done and result.blocked_reason is None

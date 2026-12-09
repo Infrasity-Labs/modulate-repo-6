@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1
+
+- A log filter on uvicorn's loggers masks `token=` and `api_key=` values, and drops `Authorization` header lines and `BINARY` frame lines. This closes the token leak at `info` (`WebSocket /ws?token=...`) and at `debug` (every caller's header), and keeps caller audio out of debug logs. `gateway-leaktest` no longer excludes uvicorn's or websockets' records: it runs the gateway with `main()`'s options at `debug`, scans the same loggers, probes a browser-style connection with `?token=`, and fails if the token appears in any header or URL log line.
+- New `MIN_AUDIO_BYTES_PER_SECOND` (default 200) and `RATE_WINDOW_SECONDS` (10): a caller below the floor is blocked as `slow_caller`, so a one-byte-per-0.4 s trickle cannot hold a Velma slot for an hour. Set 0 to turn it off.
+- `MAX_BUFFERED_BYTES` must be at least 262144, one whole message. `GATEWAY_TOKEN` must be at least 16 characters.
+- Tag categories may be any run of characters without whitespace, `<`, `>` or `/` (Velma documents no list). A category the old pattern refused would have blocked every call that contained it.
+- README: receivers must de-duplicate webhook utterances on `(call_id, sequence)`, since retries can deliver one twice. Corrected the claims about the token in logs, `debug` safety, and the live verification row, re-checked against a real gateway at debug.
+- `.gitignore` covers `*.db-wal` and `*.db-shm`. In CI the Velma key is visible only to the live leak-test step.
+
 ## 0.2.0
 
 **Behaviour changes**

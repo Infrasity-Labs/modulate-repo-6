@@ -11,6 +11,7 @@ import uvicorn
 
 from .app import create_app
 from .config import ConfigError, Settings
+from .logsetup import install_log_filters
 
 
 def _parse_dotenv_value(raw: str) -> str:
@@ -64,7 +65,7 @@ def banner(settings: Settings) -> list[str]:
 
 
 def uvicorn_options(settings: Settings) -> dict:
-    """The access log is off: it would write ``/ws?token=...`` and ``/api/calls?token=...`` to the log."""
+    """The access log is off, and ``install_log_filters`` covers the rest of what uvicorn logs."""
     return {
         "host": settings.host,
         "port": settings.port,
@@ -73,6 +74,13 @@ def uvicorn_options(settings: Settings) -> dict:
         "ws_max_size": settings.max_message_bytes,
         "proxy_headers": True,
     }
+
+
+def build_server(settings: Settings, **overrides) -> uvicorn.Server:
+    """The server ``main`` runs. The tests and ``gateway-leaktest`` build theirs the same way."""
+    config = uvicorn.Config(create_app(settings), **{**uvicorn_options(settings), **overrides})
+    install_log_filters()  # after Config: its constructor configures uvicorn's loggers
+    return uvicorn.Server(config)
 
 
 def main() -> None:
@@ -89,7 +97,7 @@ def main() -> None:
     logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     for line in banner(settings):
         print(line)
-    uvicorn.run(create_app(settings), **uvicorn_options(settings))
+    build_server(settings).run()
 
 
 if __name__ == "__main__":
