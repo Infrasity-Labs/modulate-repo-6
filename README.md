@@ -54,6 +54,10 @@ Result: 3 utterances, 1 redactions {'professional_license_number': 1}, 88173 byt
 Wrote redacted.mp3
 ```
 
+<p align="center">
+  <img src="docs/screenshots/shot-replay.png" alt="gateway-replay: a clean call, with a redaction tag in the second utterance" width="92%">
+</p>
+
 Watch it fail closed: `uv run gateway-replay fixtures/audio/PLN-01.mp3 --scenario drop`
 
 ```text
@@ -61,6 +65,10 @@ Watch it fail closed: `uv run gateway-replay fixtures/audio/PLN-01.mp3 --scenari
 call 8ad390013f65 blocked: velma_unavailable (Velma closed the stream with code 1011)
   BLOCKED (velma_unavailable): the gateway stopped all output for this call
 ```
+
+<p align="center">
+  <img src="docs/screenshots/shot-blocked.png" alt="gateway-replay: Velma drops the stream, the gateway blocks the call" width="92%">
+</p>
 
 Other mock scenarios: `error`, `credits`, `auth`, `capacity`, `stall`, `binary_orphan`, `missing_binary`, `tag_content`, `unknown_type`, and `leak` (a value left in the text, on purpose). The mock follows Velma's documented frames and close codes and never analyses audio.
 
@@ -143,6 +151,10 @@ uv run gateway-leaktest                                    # mock Velma, exit 0 
 uv run gateway-leaktest --scenario leak --clips PLN-01     # proves it fails when a value comes out
 VELMA_API_KEY=... uv run gateway-leaktest --velma live --speed 1 --check-audio --report results/live-leaktest.json
 ```
+
+<p align="center">
+  <img src="docs/screenshots/shot-leaktest.png" alt="gateway-leaktest against live Velma: 10 clips, 0 leaks" width="92%">
+</p>
 
 Add `uv run gateway-leaktest` to CI. With the mock it tests the gateway. With `--velma live` it tests Velma's redaction on your key.
 
