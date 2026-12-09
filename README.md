@@ -6,7 +6,7 @@
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white">
   <img alt="WebSocket" src="https://img.shields.io/badge/WebSocket-gateway-1b1917">
   <img alt="Modulate Velma" src="https://img.shields.io/badge/Modulate-Velma-E5483D">
-  <img alt="59 tests" src="https://img.shields.io/badge/tests-59%20passing-1C9A68">
+  <img alt="59 tests" src="https://img.shields.io/badge/tests-60%20passing-1C9A68">
   <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-lightgrey">
 </p>
 
@@ -14,7 +14,7 @@
 
 A small Python service that sits between a live call (or a voice agent) and everything downstream, and lets **only redacted audio and text through**.
 
-Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streaming PII/PHI redaction. The gateway hands the redacted transcript and the redacted audio, with the sensitive ranges silenced, to your sinks: the caller, files, a webhook, an LLM. If Velma errors, closes the stream, stalls or sends something the gateway cannot trust, **the gateway stops all output for that call**.
+Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streaming PII/PHI redaction. The gateway hands the redacted transcript and the redacted audio, with the sensitive ranges silenced, to your sinks: the caller, files, a webhook, an LLM. If Velma errors, closes the stream, stalls or sends something the gateway cannot trust, **the gateway stops all output for that call**. [Live results](#live-results) from a run against the real API are below.
 
 > **Demo only.** Redaction is a model's estimate. It can miss a value or silence more than the value. Treat this as a starting point and run [the leak test](#the-leak-test) on your own audio before you rely on it.
 
@@ -211,7 +211,7 @@ A value counts as leaked if the whole value appears (ignoring case, spacing and 
 ```bash
 uv run gateway-leaktest                                    # mock Velma, exit 0 or 1
 uv run gateway-leaktest --scenario leak --clips PLN-01     # proves it fails when a value comes out
-VELMA_API_KEY=... uv run gateway-leaktest --velma live --speed 1 --check-audio --report results/live.json
+VELMA_API_KEY=... uv run gateway-leaktest --velma live --speed 1 --check-audio --report results/live-leaktest.json
 ```
 
 ```text
@@ -294,7 +294,7 @@ Velma allows 3 concurrent connections per model by default. The gateway enforces
 uv run pytest -q
 ```
 
-59 tests in about 20 seconds, no network. They cover the frame pairing rules, Velma's parameter rules, the stream pool, the guard's invariant (nothing delivered after a trip), and end-to-end calls through the real HTTP and WebSocket stack against the mock Velma: a clean call reaching every sink, nine failure scenarios each stopping all output with no value in any sink, stall, bad parameters, no free slot, wrong token, caller hang-up, a dead webhook, the audit API, and the leak test passing on clean output and failing on a planted leak.
+60 tests in about 20 seconds, no network. They cover the frame pairing rules, Velma's parameter rules, the stream pool, the guard's invariant (nothing delivered after a trip), leak detection, and end-to-end calls through the real HTTP and WebSocket stack against the mock Velma: a clean call reaching every sink, nine failure scenarios each stopping all output with no value in any sink, stall, bad parameters, no free slot, wrong token, caller hang-up, a dead webhook, the audit API, and the leak test passing on clean output and failing on a planted leak.
 
 ## Verification status
 
@@ -302,14 +302,41 @@ uv run pytest -q
 | - | - |
 | Pairing rules, parameter rules, guard invariant, config, leak detection | Unit tests |
 | Ingest, pairing, every sink, every failure path, audit log, leak test | End-to-end tests and replays against a **mock** Velma that follows the documented frames and close codes |
-| **Connection to the live Velma redaction endpoint and its rejection path** | A live replay with an API key Velma refused: close `4001`, mapped to `velma_auth`, caller told `blocked`, nothing released |
+| **Live Velma streaming redaction** with MP3 input | `gateway-replay` and `gateway-leaktest --velma live --speed 1 --check-audio` on all 10 fixture clips, 2026-12-09. Every clip came back with at least one redaction tag, and no planted value appeared on the wire, in files, webhooks, LLM requests, the audit database, the logs or the re-transcribed redacted audio. See [Live results](#live-results) |
+| **A bad key** | Velma closes with `4001`, mapped to `velma_auth`, the caller is told `blocked`, nothing is released |
 
 | Not yet verified | Why |
 | - | - |
-| **A full live redaction run** | No working Velma key was available when this was built. The success path is written from the [docs](https://docs.modulate.ai/api-reference/redaction/streaming) and run against the mock only. Run `gateway-leaktest --velma live --speed 1 --check-audio` with your key and read the result before trusting it |
-| Redaction accuracy and latency | No live figures exist yet, and Velma's docs give none. `gateway-leaktest --velma live --speed 1` measures lag and `--check-audio` checks the silenced audio. Publish your own numbers |
+| Redaction accuracy beyond ten clips | Ten clips with one value each prove the pipeline, not detection quality. The audio check also cannot catch a value a transcriber hears wrongly. Run your own audio |
 | Phone audio and noisy audio | The fixtures are clean synthetic speech. Test with your own recordings |
+| Live failure modes other than a bad key | Credits, capacity, `1011` and stall are exercised against the mock only |
 | Concurrency above 3 | Needs a key with a raised cap |
+
+## Live results
+
+`gateway-leaktest --velma live --speed 1 --check-audio`, 10 clips, 91 s of audio, run in real time on 2026-12-09 from a laptop over a consumer connection. Location: _to be filled in._
+
+| Result | Value |
+| - | - |
+| Planted values that came out, anywhere | 0 of 10 |
+| Clips with at least one redaction tag | 10 of 10 |
+| Lag after the end of speech (19 utterances) | p50 1062 ms, p95 1629 ms, max 1658 ms |
+
+```text
+clip     entity class                  planted value                tags  result
+PLN-01   Professional License Number   RN-448291                       1  ok
+A-04     Aliases                       Big Jules                       1  ok
+AB-03    Account balances              $18,340.22                      1  ok
+ADLN-02  AU Driver's license Number    1928374                         1  ok
+ARC-01   Account Recovery Code         RC-8827-4491                    1  ok
+BI-01    Beneficiary info              my spouse, Anna Kowalski        3  ok
+BT-01    Blood Type                    O negative                      1  ok
+C-02     Country                       Germany                         2  ok
+CH-01    Criminal History              a misdemeanor DUI               1  ok
+DI-01    Device IDs                    IMEI-359872104928371            1  ok
+```
+
+Notes from the run: Velma named categories differently from the mock (`<pii:professional_license>`, `<pii:account_balance>`), split `my spouse Anna Kowalski` into `firstname`, `lastname` and `beneficiary` tags, and left the word "spouse" in the text. Lag includes Velma ending the utterance at a pause. The full report is in [results/live-leaktest.json](results/live-leaktest.json).
 
 ## Limits
 

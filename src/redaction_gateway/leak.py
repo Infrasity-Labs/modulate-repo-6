@@ -25,10 +25,24 @@ def _digits(text: str) -> str:
 
 
 def distinctive_tokens(script: str, value: str) -> set[str]:
-    """Words of ``value`` that the rest of the script does not use. Seeing one alone is a leak."""
-    rest = script.replace(value, " ")
-    others = set(_tokens(rest))
-    return {t for t in _tokens(value) if len(t) >= 3 and t not in others}
+    """Names and identifiers in ``value`` that the rest of the script does not use.
+
+    Only capitalised words and words with digits count. Plain lowercase words such as
+    ``spouse`` are context a redactor may reasonably leave, and number fragments such as
+    ``340`` from ``$18,340.22`` match unrelated digits (the digit-run rule covers numbers).
+    """
+    others = set(_tokens(script.replace(value, " ")))
+    out = set()
+    for word in re.findall(r"[A-Za-z0-9]+", value):
+        token = word.lower()
+        if token in others or len(token) < 3:
+            continue
+        if token.isdigit():
+            if len(token) >= 4:
+                out.add(token)
+        elif word[0].isupper() or any(c.isdigit() for c in word):
+            out.add(token)
+    return out
 
 
 def find_leak(haystack: str, script: str, value: str) -> str | None:

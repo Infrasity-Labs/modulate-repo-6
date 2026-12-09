@@ -23,7 +23,13 @@ def test_one_distinctive_word_of_a_name_is_a_leak():
     value = "my spouse, Anna Kowalski"
     assert distinctive_tokens(script, value) == {"anna", "kowalski"}
     assert find_leak("Please add Kowalski to the plan", script, value)
-    assert find_leak("my spouse works nearby", script, value) is None
+    assert find_leak("my spouse works nearby", script, value) is None  # role words are not the secret
+
+
+def test_number_fragments_do_not_match_unrelated_digits():
+    script = "The balance is $18,340.22 today."
+    assert find_leak("took 340 ms", script, "$18,340.22") is None
+    assert find_leak("it is 18340.22", script, "$18,340.22")
 
 
 async def test_transcribe_posts_the_file_with_the_key():
