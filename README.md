@@ -6,7 +6,7 @@
 
 A small Python service that sits between a live call (or a voice agent) and everything downstream, and lets **only redacted audio and text through**.
 
-Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streaming PII/PHI redaction. The gateway hands the redacted transcript and the redacted audio, with the sensitive ranges silenced, to your sinks: the caller, files, a webhook, an LLM. [Live results](#verification-status) from a run against the real API are below.
+Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streaming PII/PHI redaction. The gateway hands the redacted transcript and the redacted audio, with the sensitive ranges silenced, to your sinks: the caller, files, a webhook, an LLM. [Live results](#results) from a run against the real API are below.
 
 > **Demo only.** Redaction is a model's estimate. It can miss a value or silence more than the value. Run [the leak test](#the-leak-test) on your own audio before you rely on it.
 
@@ -21,6 +21,8 @@ Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streami
 - [Tests](#tests)
 - [Results](#results)
 - [Limitations](#limitations)
+- [Contributing](#contributing)
+- [Links](#links)
 
 ## Usage
 
@@ -158,9 +160,12 @@ Everything is an environment variable. [`.env.example`](.env.example) lists ever
 
 Bad values stop startup with one readable list: non-finite or non-positive timeouts, a port outside 1 to 65535, padding over 5000 ms, a `VELMA_STREAM_URL` that is not `ws://` or `wss://`, an unknown `LOG_LEVEL`, a `GATEWAY_TOKEN` under 16 characters, a `MAX_BUFFERED_BYTES` under one message. `.env` supports `export KEY=value` lines and `# comments` after a value.
 
-**Audit log.** SQLite in WAL mode. Per utterance: id, timings, speaker, language, character count, tag counts by category, audio window and lag. Never text, never audio. Read it with `GET /api/calls`, `/api/calls/{id}` and `/api/stats` (token required) and `GET /healthz`. Velma's streaming endpoint returns no `redaction_ranges` (only batch does), so the log holds tag counts and clip windows instead. Lag is recorded only for callers that stream in real time.
+### Audit log
 
-**Security.**
+SQLite in WAL mode. Per utterance: id, timings, speaker, language, character count, tag counts by category, audio window and lag. Never text, never audio. Read it with `GET /api/calls`, `/api/calls/{id}` and `/api/stats` (token required) and `GET /healthz`. Velma's streaming endpoint returns no `redaction_ranges` (only batch does), so the log holds tag counts and clip windows instead. Lag is recorded only for callers that stream in real time.
+
+### Security
+
 - **Token.** Send `Authorization: Bearer <token>`, compared in constant time, and use at least 16 characters. Browsers cannot set headers on a WebSocket, so `?token=` also works, but a token in a URL lands in proxy logs and browser history. The gateway's access log is off, and a filter on uvicorn's loggers masks `token=` and `api_key=` values and drops `Authorization` header lines and `BINARY` frame lines (caller audio), so at `info` the line is `WebSocket /ws?token=***` and at `debug` no header or audio line appears. The leak test runs the server with `main()`'s options at `debug` and fails if the token shows up in any log line, header or URL.
 - **Velma key.** Lives in `.env` or the environment. Velma's WebSocket URLs carry it in the query string, so connection logs go through a logger that masks `api_key=` and drops audio bytes (checked at `debug` in the tests and by the live leak test). Errors are scrubbed, and a bad `VELMA_STREAM_URL` is rejected at startup before it can appear in an exception.
 - **Webhooks.** Verify `X-Gateway-Signature` against the raw body.
@@ -193,15 +198,19 @@ uv run pytest -q
 
 ## Results
 
-| Verified | How |
+### Verified
+
+| Item | How |
 | - | - |
 | Pairing, tags, parameter rules, guard, config, leak detection, store, `.env` | Unit tests |
 | Ingest, every sink, limits, audit log | End-to-end tests against a **mock** Velma that follows the documented frames and close codes |
-| **Live Velma streaming redaction** (MP3 input) | `gateway-leaktest --velma live --speed 1 --check-audio`, all 10 clips, 2026-12-09, New Delhi, India, after the log filter landed: 0 of 10 planted values came out anywhere, including the re-transcribed redacted audio, the Velma key and gateway token appeared in no output or log line (the uvicorn and websocket loggers included, at `debug`, plus a browser-style connection with the token in the URL), and all 10 clips had a redaction tag |
+| **Live Velma streaming redaction** (MP3 input) | `gateway-leaktest --velma live --speed 1 --check-audio`, all 10 clips, 2026-12-09. 0 of 10 planted values came out anywhere, including the re-transcribed redacted audio. The Velma key and gateway token appeared in no output or log line, even at `debug` or with the token in the URL. All 10 clips had a redaction tag |
 | **Live latency** | Lag after the end of speech over 19 utterances: p50 1969 ms, p95 2669 ms, max 2963 ms. It includes Velma ending the utterance at a pause and the connection set-up on every call. Run-to-run spread is about 10 percent. Report: [docs/results/live-leaktest.json](docs/results/live-leaktest.json) |
 | **A non-editable install** | `pip install .` in a fresh venv, then `gateway-replay PLN-01` and `gateway-leaktest` run outside the checkout |
 
-| Not yet verified | Why |
+### Not yet verified
+
+| Item | Why |
 | - | - |
 | Accuracy beyond ten clips | One value per clip proves the pipeline, not detection quality. Run your own audio |
 | Phone and noisy audio | The fixtures are clean synthetic speech |
