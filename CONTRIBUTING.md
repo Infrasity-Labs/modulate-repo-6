@@ -20,7 +20,7 @@ Python 3.11 or newer. The suite takes about 35 seconds and needs no network and 
 - **No content in logs, errors or the audit database.** Log call ids, counts, timings and reasons. Anything that can contain a Velma URL goes through `velma.scrub`.
 - **Tests never spend credits.** Use `redaction_gateway.harness.Stack` and the mock Velma. A live check belongs in the pull request description: `gateway-leaktest --velma live --speed 1 --check-audio`.
 - **Credentials stay out of every output.** `gateway-leaktest` searches for the Velma key, the gateway token and the LLM and webhook secrets. Never put a token or key in a URL that gets logged, and log exceptions without tracebacks where a URL could be in them.
-- A new failure path needs a `FailureKind`, a README table row and an end-to-end test in `tests/test_gateway.py` that proves nothing sensitive reaches any sink.
+- A new failure path needs a `FailureKind` and an end-to-end test in `tests/test_gateway.py` that proves nothing sensitive reaches any sink.
 - A new mock scenario needs a README mention and a test that uses it.
 
 ## Pull requests

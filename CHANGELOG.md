@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Docs: new banner and a pipeline infographic. The "When redaction fails" section, the blocked-call demo and its screenshot are gone from the README. Images now live in `docs/images` (sources in `docs/images/src`, rendered by `scripts/render-images.sh`), the live report moved to `docs/results`.
+
 ## 0.2.1
 
 - A log filter on uvicorn's loggers masks `token=` and `api_key=` values, and drops `Authorization` header lines and `BINARY` frame lines. This closes the token leak at `info` (`WebSocket /ws?token=...`) and at `debug` (every caller's header), and keeps caller audio out of debug logs. `gateway-leaktest` no longer excludes uvicorn's or websockets' records: it runs the gateway with `main()`'s options at `debug`, scans the same loggers, probes a browser-style connection with `?token=`, and fails if the token appears in any header or URL log line.
