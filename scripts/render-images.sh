@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Render docs/images/src/*.html to docs/images/*.png with headless Chrome (2x).
+# Render docs/images/src/*.html to docs/images/*.png with headless Chrome (2x),
+# sized to the content so the images carry no extra margin.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
-render() { # name width height
-  "$CHROME" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=2 \
-    --window-size="$2,$3" --screenshot="$PWD/docs/images/$1.png" "file://$PWD/docs/images/src/$1.html" >/dev/null 2>&1
+chrome() { "$CHROME" --headless=new --disable-gpu --hide-scrollbars "$@" 2>/dev/null; }
+render() { # name width selector
+  local url="file://$PWD/docs/images/src/$1.html"
+  local h
+  h=$(chrome --window-size="$2,3000" --virtual-time-budget=2000 --dump-dom "$url" | grep -o 'data-h="[0-9]*"' | head -1 | tr -dc 0-9)
+  chrome --force-device-scale-factor=2 --window-size="$2,$h" --virtual-time-budget=2000 --screenshot="$PWD/docs/images/$1.png" "$url" >/dev/null
 }
-render banner 1200 320
-render pipeline 1200 500
-render replay 1156 400
-render leaktest 1156 500
+render banner 1920
+render pipeline 1200
+render replay 1100
+render leaktest 1100
