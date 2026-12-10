@@ -2,14 +2,6 @@
   <img src="docs/images/banner.png" alt="Voice redaction gateway: only redacted audio and text leave the call" width="100%">
 </p>
 
-<p align="center">
-  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white">
-  <img alt="WebSocket" src="https://img.shields.io/badge/WebSocket-gateway-1b1917">
-  <img alt="Modulate Velma" src="https://img.shields.io/badge/Modulate-Velma-E5483D">
-  <img alt="175 tests" src="https://img.shields.io/badge/tests-175%20passing-1C9A68">
-  <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-lightgrey">
-</p>
-
 # Voice redaction gateway
 
 A small Python service that sits between a live call (or a voice agent) and everything downstream, and lets **only redacted audio and text through**.
@@ -18,16 +10,21 @@ Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streami
 
 > **Demo only.** Redaction is a model's estimate. It can miss a value or silence more than the value. Run [the leak test](#the-leak-test) on your own audio before you rely on it.
 
-<p align="center">
-  <a href="#try-it-in-two-minutes-no-keys">Try it</a> ·
-  <a href="#run-it-for-real">Real calls</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#the-leak-test">Leak test</a> ·
-  <a href="#configuration">Configuration</a> ·
-  <a href="#verification-status">Status</a>
-</p>
+## Table of contents
 
-## Try it in two minutes, no keys
+- [Usage](#usage)
+- [How it works](#how-it-works)
+- [Webhook delivery](#webhook-delivery)
+- [The leak test](#the-leak-test)
+- [Configuration](#configuration)
+- [Repository layout](#repository-layout)
+- [Tests](#tests)
+- [Results](#results)
+- [Limitations](#limitations)
+
+## Usage
+
+### Try it in two minutes, no keys
 
 Needs Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
@@ -61,7 +58,7 @@ Mock scenarios: `redact` (default) and a few others, listed by `gateway-replay -
 
 An installed copy works anywhere, not only in a checkout: `pip install .` then `gateway-replay PLN-01`. The clips ship inside the package.
 
-## Run it for real
+### Run it for real
 
 You need a Velma API key from [platform.modulate.ai](https://platform.modulate.ai/signup-request).
 
@@ -169,7 +166,7 @@ Bad values stop startup with one readable list: non-finite or non-positive timeo
 - **Webhooks.** Verify `X-Gateway-Signature` against the raw body.
 - Rotate any key pasted into a chat, ticket or commit.
 
-## Project layout
+## Repository layout
 
 | File | Role |
 | - | - |
@@ -194,7 +191,7 @@ uv run pytest -q
 
 175 tests in about 40 seconds, no network: frame pairing, tag and category rules, parameter and config rules, the stream pool, the guard and per-sink queues, sinks and webhook retries, the audit store, `.env` loading, the uvicorn log filter against a real debug-level server, key-not-in-logs, and end-to-end calls through the real HTTP and WebSocket stack against the mock Velma, including call limits, tokens, and the leak test on clean output and on a planted value or credential.
 
-## Verification status
+## Results
 
 | Verified | How |
 | - | - |
@@ -213,7 +210,7 @@ uv run pytest -q
 
 Velma named categories differently from the mock (`<pii:professional_license>`) and split `my spouse Anna Kowalski` into `firstname`, `lastname` and `beneficiary` tags, leaving the word "spouse" in the text.
 
-## Limits
+## Limitations
 
 - **Redaction is probabilistic.** All entity types Velma detects are redacted. Per-entity choice is not available.
 - **Padded ranges.** Silenced audio can be wider than the words (defaults: 100 ms before, 0 after).
