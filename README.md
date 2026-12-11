@@ -74,6 +74,18 @@ Point your voice stack at the gateway, and let the next system read the gateway'
 
 Docker: `docker build -t redaction-gateway . && docker run --env-file .env -p 8080:8080 -v gateway:/data redaction-gateway`. The image runs as a non-root user and has a `HEALTHCHECK` on `/healthz`.
 
+### Deploy to Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Infrasity-Labs/modulate-repo-6)
+
+1. Click the button and sign in to Render. It builds the [`Dockerfile`](Dockerfile) and reads [`render.yaml`](render.yaml).
+2. Paste your Velma API key when Render asks for `VELMA_API_KEY`.
+3. Click **Apply**. When the deploy finishes, `https://<your-service>.onrender.com/healthz` answers `{"ok": true, ...}`.
+4. Read `GATEWAY_TOKEN` under **Environment** in the Render dashboard (Render generated it), and try it:
+   `uv run gateway-replay PLN-01 --url wss://<your-service>.onrender.com/ws --token <GATEWAY_TOKEN>`
+
+The blueprint uses the `starter` plan with a 1 GB disk mounted at `/data`, which holds the audit log and the file sink output (`DB_PATH` and `OUT_DIR` in the Dockerfile). That is a paid plan: the free plan has no disk and sleeps when idle. Set `WEBHOOK_URL`, `LLM_BASE_URL` and the other sinks under Environment. Every second of audio you send spends your Velma credits, and anyone with the token can send audio.
+
 ## How it works
 
 <p align="center">

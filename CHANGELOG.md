@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `render.yaml` and a "Deploy to Render" button in the README.
+
 - Docs: new banner and a pipeline infographic. The "When redaction fails" section, the blocked-call demo and its screenshot are gone from the README. Images now live in `docs/images` (sources in `docs/images/src`, rendered by `scripts/render-images.sh`), the live report moved to `docs/results`.
 
 ## 0.2.1
