@@ -6,8 +6,8 @@ from enum import Enum
 
 
 class FailureKind(str, Enum):
-    VELMA_UNAVAILABLE = "velma_unavailable"  # connect failed, stream dropped, close 1011
-    VELMA_AUTH = "velma_auth"  # close 4001, 4003, 4004, HTTP 401/403
+    VELMA_UNAVAILABLE = "velma_unavailable"  # connect failed, handshake refused (any HTTP status), stream dropped, close 1011
+    VELMA_AUTH = "velma_auth"  # close 4001, 4003, 4004
     VELMA_CREDITS = "velma_credits"  # close 4029, 4031
     VELMA_CAPACITY = "velma_capacity"  # close 4030, or no free local stream slot
     VELMA_ERROR = "velma_error"  # Velma sent an error message
