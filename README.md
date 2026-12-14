@@ -1,19 +1,21 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="Voice redaction gateway: only redacted audio and text leave the call" width="100%">
+  <img src="docs/images/banner.png" alt="Velma PII redaction gateway: only redacted audio and text leave the call" width="100%">
 </p>
 
-# Voice redaction gateway
+# Velma PII redaction gateway
 
-A small Python service that sits between a live call (or a voice agent) and everything downstream, and lets **only redacted audio and text through**.
+Redact PII and PHI from live call audio and transcripts before they reach your LLM, webhook or storage. This open-source Python WebSocket gateway sits between a live call (or a voice agent) and everything downstream, and lets **only redacted audio and text through**.
 
-Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streaming PII/PHI redaction. The gateway hands the redacted transcript and the redacted audio, with the sensitive ranges silenced, to your sinks: the caller, files, a webhook, an LLM. [Live results](#results) from a run against the real API are below.
+Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streaming PII/PHI redaction. The gateway hands the redacted transcript and the redacted audio, with the sensitive ranges silenced, to your sinks: the caller, files, a webhook, an LLM. If redaction errors, stalls or returns something the gateway cannot check, the call is blocked and nothing further is released. [Live results](#results) from a run against the real API are below.
 
 > **Demo only.** Redaction is a model's estimate. It can miss a value or silence more than the value. Run [the leak test](#the-leak-test) on your own audio before you rely on it.
 
 ## Table of contents
 
+- [Common questions](#common-questions)
 - [Usage](#usage)
 - [How it works](#how-it-works)
+- [When a call is blocked](#when-a-call-is-blocked)
 - [Webhook delivery](#webhook-delivery)
 - [The leak test](#the-leak-test)
 - [Configuration](#configuration)
@@ -23,6 +25,22 @@ Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streami
 - [Limitations](#limitations)
 - [Contributing](#contributing)
 - [Links](#links)
+
+## Common questions
+
+**How do I keep card numbers and health details out of my LLM?** Send the call audio to this gateway instead of straight to your transcription and LLM stack. Only Velma's redacted transcript reaches your sinks, and the LLM sink gets the redacted transcript of a call only after the call completes. See [Run it for real](#run-it-for-real).
+
+**Does it redact the audio too, or only the transcript?** Both. Each utterance arrives as text with tags such as `<pii:account_balance></pii:account_balance>` in place of the value, plus an MP3 clip in which that range is silenced.
+
+**Which kinds of data does it catch?** Whatever Velma's PII/PHI model detects, and every detected type is redacted. The ten bundled test clips plant one value each, including a professional license number, an account balance, an account recovery code, a device ID, a blood type, a criminal history and a beneficiary's name. See [Velma's PII/PHI docs](https://docs.modulate.ai/get-started/pii) for the full list.
+
+**Is it HIPAA or PCI compliant?** This repo makes no compliance claim. It keeps raw audio and text out of its own logs and audit database, and the [leak test](#the-leak-test) checks that. Ask Modulate about agreements such as a BAA for your use.
+
+**What happens if redaction fails?** The call is blocked. The caller gets a `blocked` message with a reason and the socket closes with code 4500. Sinks get no further output, and the LLM hand-off is skipped. See [When a call is blocked](#when-a-call-is-blocked).
+
+**What does it cost?** Velma lists PII/PHI redaction at $0.05 per hour of audio, with a 60 second minimum per API call ([pricing](https://www.modulate.ai/api-pricing), checked 2026-12-14). The gateway opens one Velma stream per call.
+
+**How is this different from Presidio or text-only redaction?** [Microsoft Presidio](https://github.com/microsoft/presidio) finds and anonymizes PII in text you already have. This gateway takes live audio, gets a redacted transcript and redacted audio back from Velma in one stream, and fails closed, so nothing unredacted reaches the next system even when a step goes wrong.
 
 ## Usage
 
@@ -124,8 +142,31 @@ flowchart LR
 | `{"type":"ready","call_id":"..."}` | The call is accepted. Send audio now. Velma is contacted once it arrives |
 | `{"type":"utterance",...,"redacted_audio":{...}\|null}` | Redacted text. A binary MP3 frame follows only when `redacted_audio` is not null |
 | `{"type":"done",...,"trailing_redacted_audio":{...}\|null}` | End of call. A binary MP3 frame follows only when it is not null |
+| `{"type":"blocked","reason":"..."}` | The call failed closed. The socket then closes with code 4500. See below |
 
 This is Velma's own frame shape, so a client written for Velma works against the gateway. Concatenate the binary frames in order to get the redacted MP3.
+
+## When a call is blocked
+
+The guard is the only path to a sink. When it trips, it releases nothing further for that call, the caller gets `{"type":"blocked","reason":"<reason>"}` and close code 4500, the webhook gets `call.completed` with `"status":"blocked"`, and the LLM hand-off is skipped. Output released before the trip stays released.
+
+| Reason | What happened |
+| - | - |
+| `velma_unavailable` | Connecting failed or timed out, Velma refused the handshake (any HTTP status, including 401, 403 and 429), the stream dropped, or Velma closed with `1011` |
+| `velma_auth` | Close `4001`, `4003` or `4004` |
+| `velma_credits` | Close `4029` or `4031`: out of credits or over the monthly limit |
+| `velma_capacity` | Close `4030`, or no free local stream slot within `CAPACITY_WAIT_SECONDS` |
+| `velma_error` | Velma sent an error message |
+| `bad_audio` | Close `1003`, or audio parameters Velma would refuse |
+| `bad_params` | The caller's audio parameters failed the gateway's own checks |
+| `protocol` | Velma sent something the gateway cannot pair or trust, such as a tag with content |
+| `stall` | No `done` within `DONE_TIMEOUT_SECONDS` after the audio ended |
+| `backlog` | Audio piled up past `MAX_BUFFERED_BYTES` |
+| `idle` | The caller sent no audio for `IDLE_TIMEOUT_SECONDS` |
+| `slow_caller` | Audio arrived below `MIN_AUDIO_BYTES_PER_SECOND` |
+| `max_duration` | The call ran past `MAX_CALL_SECONDS` |
+| `bad_request` | The caller sent something other than audio or the empty end marker |
+| `internal` | A bug in the gateway |
 
 ## Webhook delivery
 
@@ -241,12 +282,13 @@ Velma named categories differently from the mock (`<pii:professional_license>`) 
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Links
 
 - [Velma docs](https://docs.modulate.ai) · [PII/PHI Redaction](https://docs.modulate.ai/get-started/pii) · [Streaming API](https://docs.modulate.ai/api-reference/redaction/streaming)
-- Related Modulate repos: [VoicePII-Bench-EN](https://github.com/modulate-ai/VoicePII-Bench-EN) · [velma-browser-streaming-example](https://github.com/modulate-ai/velma-browser-streaming-example) · [velma-mcp](https://github.com/modulate-ai/velma-mcp)
+- [Modulate's PII/PHI redaction model](https://www.modulate.ai/blog/velma-pii-phi-redaction-model) · [Pricing](https://www.modulate.ai/api-pricing)
+- Related Modulate repos: [VoicePII-Bench-EN](https://github.com/modulate-ai/VoicePII-Bench-EN) (the benchmark the test clips come from) · [velma-browser-streaming-example](https://github.com/modulate-ai/velma-browser-streaming-example) · [velma-mcp](https://github.com/modulate-ai/velma-mcp)
 
 ## Licence
 
