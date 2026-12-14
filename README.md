@@ -50,7 +50,7 @@ The call is blocked. The caller gets a `blocked` message with a reason and the s
 
 ### What does it cost?
 
-Velma lists PII/PHI redaction at $0.05 per hour of audio, with a 60 second minimum per API call ([pricing](https://www.modulate.ai/api-pricing), checked 2026-12-14). The gateway opens one Velma stream per call.
+The gateway uses Velma's streaming redaction, which Velma lists at $0.08 per hour of audio, with a 60 second minimum per API call (batch is $0.05 per hour; [pricing](https://www.modulate.ai/api-pricing), checked 2026-12-14). The gateway opens one Velma stream per call.
 
 ### How is this different from Presidio or text-only redaction?
 
