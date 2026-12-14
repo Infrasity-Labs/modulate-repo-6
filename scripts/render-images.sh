@@ -3,7 +3,12 @@
 # sized to the content so the images carry no extra margin.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+if [ -z "${CHROME:-}" ]; then
+  for c in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" google-chrome-stable google-chrome chromium chromium-browser; do
+    if command -v "$c" >/dev/null 2>&1; then CHROME=$(command -v "$c"); break; fi
+  done
+fi
+[ -n "${CHROME:-}" ] || { echo "Chrome or Chromium not found. Set CHROME to its path." >&2; exit 1; }
 chrome() { "$CHROME" --headless=new --disable-gpu --hide-scrollbars "$@" 2>/dev/null; }
 render() { # name width selector
   local url="file://$PWD/docs/images/src/$1.html"

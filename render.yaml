@@ -2,7 +2,7 @@
 # Render asks for VELMA_API_KEY when you deploy. It is not stored in the repo.
 services:
   - type: web
-    name: voice-redaction-gateway
+    name: velma-pii-redaction-gateway
     runtime: docker
     # The audit log (SQLite) and the file sink live on a disk, and the free plan has none.
     plan: starter

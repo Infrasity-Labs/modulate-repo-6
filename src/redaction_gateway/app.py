@@ -70,7 +70,7 @@ def create_app(settings: Settings) -> FastAPI:
         await http.aclose()
         store.close()
 
-    app = FastAPI(title="Voice redaction gateway", lifespan=lifespan)
+    app = FastAPI(title="Velma PII redaction gateway", lifespan=lifespan)
     app.state.deps = deps
 
     def require_token(request: Request) -> None:
