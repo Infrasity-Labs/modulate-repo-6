@@ -28,19 +28,33 @@ Audio goes to [Modulate Velma](https://docs.modulate.ai/get-started/pii) streami
 
 ## Common questions
 
-**How do I keep card numbers and health details out of my LLM?** Send the call audio to this gateway instead of straight to your transcription and LLM stack. Only Velma's redacted transcript reaches your sinks, and the LLM sink gets the redacted transcript of a call only after the call completes. See [Run it for real](#run-it-for-real).
+### How do I keep card numbers and health details out of my LLM?
 
-**Does it redact the audio too, or only the transcript?** Both. Each utterance arrives as text with tags such as `<pii:account_balance></pii:account_balance>` in place of the value, plus an MP3 clip in which that range is silenced.
+Send the call audio to this gateway instead of straight to your transcription and LLM stack. Only Velma's redacted transcript reaches your sinks, and the LLM sink gets the redacted transcript of a call only after the call completes. See [Run it for real](#run-it-for-real).
 
-**Which kinds of data does it catch?** Whatever Velma's PII/PHI model detects, and every detected type is redacted. The ten bundled test clips plant one value each, including a professional license number, an account balance, an account recovery code, a device ID, a blood type, a criminal history and a beneficiary's name. See [Velma's PII/PHI docs](https://docs.modulate.ai/get-started/pii) for the full list.
+### Does it redact the audio too, or only the transcript?
 
-**Is it HIPAA or PCI compliant?** This repo makes no compliance claim. It keeps raw audio and text out of its own logs and audit database, and the [leak test](#the-leak-test) checks that. Ask Modulate about agreements such as a BAA for your use.
+Both. Each utterance arrives as text with tags such as `<pii:account_balance></pii:account_balance>` in place of the value, plus an MP3 clip in which that range is silenced.
 
-**What happens if redaction fails?** The call is blocked. The caller gets a `blocked` message with a reason and the socket closes with code 4500. Sinks get no further output, and the LLM hand-off is skipped. See [When a call is blocked](#when-a-call-is-blocked).
+### Which kinds of data does it catch?
 
-**What does it cost?** Velma lists PII/PHI redaction at $0.05 per hour of audio, with a 60 second minimum per API call ([pricing](https://www.modulate.ai/api-pricing), checked 2026-12-14). The gateway opens one Velma stream per call.
+Whatever Velma's PII/PHI model detects, and every detected type is redacted. The ten bundled test clips plant one value each, including a professional license number, an account balance, an account recovery code, a device ID, a blood type, a criminal history and a beneficiary's name. See [Velma's PII/PHI docs](https://docs.modulate.ai/get-started/pii) for the full list.
 
-**How is this different from Presidio or text-only redaction?** [Microsoft Presidio](https://github.com/microsoft/presidio) finds and anonymizes PII in text you already have. This gateway takes live audio, gets a redacted transcript and redacted audio back from Velma in one stream, and fails closed, so nothing unredacted reaches the next system even when a step goes wrong.
+### Is it HIPAA or PCI compliant?
+
+This repo makes no compliance claim. It keeps raw audio and text out of its own logs and audit database, and the [leak test](#the-leak-test) checks that. Ask Modulate about agreements such as a BAA for your use.
+
+### What happens if redaction fails?
+
+The call is blocked. The caller gets a `blocked` message with a reason and the socket closes with code 4500. Sinks get no further output, and the LLM hand-off is skipped. See [When a call is blocked](#when-a-call-is-blocked).
+
+### What does it cost?
+
+Velma lists PII/PHI redaction at $0.05 per hour of audio, with a 60 second minimum per API call ([pricing](https://www.modulate.ai/api-pricing), checked 2026-12-14). The gateway opens one Velma stream per call.
+
+### How is this different from Presidio or text-only redaction?
+
+[Microsoft Presidio](https://github.com/microsoft/presidio) finds and anonymizes PII in text you already have. This gateway takes live audio, gets a redacted transcript and redacted audio back from Velma in one stream, and fails closed, so nothing unredacted reaches the next system even when a step goes wrong.
 
 ## Usage
 
